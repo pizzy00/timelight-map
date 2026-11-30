@@ -387,16 +387,19 @@ namespace TimeLightMap
         public double Ease = 0.5;                               // seconds (see Spring)
         public bool AutoZoom;                                   // smoothly zoom in closer when the followed group is huddled together
         public double AutoMinSpan = 500;                        // world units across when tightly grouped (50 m)
+        public bool CombatZoom = true;                          // smoothly zoom in closer during a close grouped fight
+        public double CombatMinSpan = 450;                      // closest world units across during a tight melee brawl (45 m)
 
         public const double MinSpan = 20, MaxSpan = 60000;
         public const double JumpUnits = 3000;                   // the followed point moved this far in one frame: a cut
         public const double AutoSpreadScale = 3.2, AutoPad = 250;   // framing: 3.2x weighted radius + 25 m breathing room
+        public const double CombatSpreadScale = 3.0, CombatPad = 220, CombatHoldSeconds = 3.0;
 
         Spring _cx, _cz, _logSpan, _height;
         bool _started, _heightStarted;
         bool _havePoint;
         double _pointX, _pointZ;
-        double _autoSpan;
+        double _autoSpan, _combatSpan, _combatHold;
 
         public double Cx => _cx.Value;
         public double Cz => _cz.Value;
@@ -404,6 +407,7 @@ namespace TimeLightMap
         public double Height => _height.Value;
         public double AimCx, AimCz, AimSpan;      // where it is heading
         public bool AtRest = true;
+        public bool CombatZoomActive { get; private set; }
         public bool Started => _started;
         /// <summary>Begun cold (no Start) with nobody to follow yet: the first point that comes is a cut, not a sweep from
         /// the origin.</summary>
@@ -424,15 +428,17 @@ namespace TimeLightMap
         {
             Mode = TargetMode.None;
             _started = _heightStarted = _havePoint = false;
-            _autoSpan = 0;
+            _autoSpan = _combatSpan = _combatHold = 0;
+            CombatZoomActive = false;
             AtRest = true;
             WaitingForPoint = false;
         }
 
         /// <summary>One frame. <paramref name="dt"/>: real seconds since the last step. (<paramref name="pointX"/>,
         /// <paramref name="pointZ"/>): the followed point when there is one (the squad's middle). <paramref name="spread"/>:
-        /// the group's weighted radius in world units (negative when unknown).</summary>
-        public void Step(double dt, bool havePoint, double pointX, double pointZ, double spread = -1)
+        /// the group's weighted radius in world units (negative when unknown). <paramref name="combatActive"/>: fighting is
+        /// under way; <paramref name="combatSpread"/>: combat group + nearby attackers radius in world units.</summary>
+        public void Step(double dt, bool havePoint, double pointX, double pointZ, double spread = -1, bool combatActive = false, double combatSpread = -1)
         {
             if (Mode == TargetMode.None) return;
             bool cold = !_started;      // nobody gave a start: begin at the aim itself (a cut, never a sweep from nowhere)
@@ -446,10 +452,37 @@ namespace TimeLightMap
             else if (cold) WaitingForPoint = true;
             // with nobody to follow the view holds where it is
             double aimX = _havePoint ? _pointX : _cx.Value, aimZ = _havePoint ? _pointZ : _cz.Value;
-            double baseSpan = FollowSpan;
-            bool autoActive = AutoZoom && havePoint && spread >= 0 && double.IsFinite(spread) && !(SpanFactor > 1.01);
-            if (autoActive)
+            double stepDt = Math.Clamp(double.IsFinite(dt) ? dt : 0, 0, 0.25);
+
+            if (CombatZoom)
             {
+                if (combatActive) _combatHold = CombatHoldSeconds;
+                else if (_combatHold > 0) _combatHold = Math.Max(0, _combatHold - stepDt);
+            }
+            else _combatHold = 0;
+
+            double baseSpan = FollowSpan;
+            double effCombatSpread = combatSpread >= 0 && double.IsFinite(combatSpread) ? combatSpread
+                : (spread >= 0 && double.IsFinite(spread) ? spread : -1);
+            bool combatZoomNow = CombatZoom && _combatHold > 0 && havePoint && effCombatSpread >= 0 && !(SpanFactor > 1.01);
+            CombatZoomActive = combatZoomNow;
+            bool autoActive = !combatZoomNow && AutoZoom && havePoint && spread >= 0 && double.IsFinite(spread) && !(SpanFactor > 1.01);
+            if (combatZoomNow)
+            {
+                double hi = Math.Clamp(FollowSpan, MinSpan, MaxSpan);
+                double lo = Math.Clamp(Math.Min(CombatMinSpan, hi), MinSpan, hi);
+                double raw = Math.Clamp(effCombatSpread * CombatSpreadScale + CombatPad, lo, hi);
+                if (cold || cut || !(_combatSpan > 0)) _combatSpan = raw;
+                else if (raw > _combatSpan * 1.15 || raw < _combatSpan / 1.18
+                         || (raw <= lo + 1e-6 && _combatSpan > lo * 1.05) || (raw >= hi - 1e-6 && _combatSpan < hi / 1.05))
+                    _combatSpan = raw;
+                else _combatSpan = Math.Clamp(_combatSpan, lo, hi);
+                baseSpan = _combatSpan;
+                _autoSpan = 0;
+            }
+            else if (autoActive)
+            {
+                _combatSpan = 0;
                 double hi = Math.Clamp(FollowSpan, MinSpan, MaxSpan);
                 double lo = Math.Clamp(Math.Min(AutoMinSpan, hi), MinSpan, hi);
                 double raw = Math.Clamp(spread * AutoSpreadScale + AutoPad, lo, hi);
@@ -460,7 +493,7 @@ namespace TimeLightMap
                 else _autoSpan = Math.Clamp(_autoSpan, lo, hi);
                 baseSpan = _autoSpan;
             }
-            else _autoSpan = 0;
+            else _autoSpan = _combatSpan = 0;
             double aimSpan = Math.Clamp(baseSpan * (SpanFactor > 0 ? SpanFactor : 1), MinSpan, MaxSpan);
             (AimCx, AimCz, AimSpan) = (aimX, aimZ, aimSpan);
             double logAim = Math.Log(aimSpan);
@@ -471,10 +504,10 @@ namespace TimeLightMap
                 if (cold) _logSpan.Reset(logAim);
                 _heightStarted = false;
             }
-            dt = Math.Clamp(dt, 0, 0.25);
+            dt = stepDt;
             _cx.Step(aimX, Ease, dt);
             _cz.Step(aimZ, Ease, dt);
-            _logSpan.Step(logAim, autoActive ? Math.Max(Ease, 0.9) : Ease, dt);
+            _logSpan.Step(logAim, (autoActive || combatZoomNow) ? Math.Max(Ease, 0.9) : Ease, dt);
 
             // at rest: within a fiftieth of a pixel (of a 1000 pixel picture) and all but still
             double eps = Span * 2e-5;

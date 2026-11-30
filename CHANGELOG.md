@@ -2,6 +2,20 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.8.0 (2026-11-29)
+
+Built against MeitouClient 0.24.0; accepts 0.24.x (verified against 0.24.0 and 0.24.1).
+
+### New
+
+- **Combat close-up zoom (`combatzoom`, on by default).** During a close grouped fight, the minimap smoothly eases in
+  to tightly frame your fighting squad and nearby attackers (down to `combatminzoom`, default `45` m across, while
+  automatically staying wider if fighters are spread out and never zooming past your normal `zoom` or overriding the
+  big map). Holds for 3 seconds across pauses between swings so it never yo-yos, then smoothly glides back out to your
+  travel zoom once combat ends. Works even when general `autozoom` is off. Toggle on **Settings > Mods > TimeLight
+  Map** (`Combat zoom` / `Combat close zoom`), in `timelight-map.cfg` (`combatzoom = on | off`, `combatminzoom = 45`),
+  or in the console (`topcam combatzoom on | off`, `topcam combatminzoom <metres>`).
+
 ## 1.7.0 (2026-11-28)
 
 Built against MeitouClient 0.24.0; accepts 0.24.x (verified against 0.24.0 and 0.24.1).

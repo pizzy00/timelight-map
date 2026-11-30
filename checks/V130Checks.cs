@@ -125,12 +125,12 @@ static class V130Checks
         Check(same, "a written config file reads back as the same options (" + string.Join("; ", faults) + ")");
         Check(MapPrefs.Sample == MapPrefs.Render(MapPrefs.Defaults()), "the sample file is the defaults, written");
         // the other words of the file's keys
-        var list = MapPrefs.Commands("glow = off\ntowns = off\nfoes = off\nhostilelabels = on\ncaravans = off\nroute = off\nwaypoints = off\nbars = on\ntime = on\nmoney = on\ngamespeed = on", out faults);
+        var list = MapPrefs.Commands("glow = off\nfightzoom = off\ncombatclosezoom = 60\ntowns = off\nfoes = off\nhostilelabels = on\ncaravans = off\nroute = off\nwaypoints = off\nbars = on\ntime = on\nmoney = on\ngamespeed = on", out faults);
         string f = Flat(list);
-        Check(faults.Count == 0 && f.Contains("|combatglow off|") && f.Contains("|layer towns off|") && f.Contains("|layer foes off|") && f.Contains("|foelabels on|")
+        Check(faults.Count == 0 && f.Contains("|combatglow off|") && f.Contains("|combatzoom off|") && f.Contains("|combatminzoom 60|") && f.Contains("|layer towns off|") && f.Contains("|layer foes off|") && f.Contains("|foelabels on|")
               && f.Contains("|layer traders off|") && f.Contains("|layer route off|") && f.Contains("|squadbars on|")
               && f.Contains("|clock on|") && f.Contains("|cats on|") && f.Contains("|speed on|"),
-            "the keys' other words: glow, towns, foes, hostilelabels, caravans, route, waypoints, bars, time, money, gamespeed: " + f);
+            "the keys' other words: glow, fightzoom, combatclosezoom, towns, foes, hostilelabels, caravans, route, waypoints, bars, time, money, gamespeed: " + f);
         // CombatGlowEase: smooth fade-in, 2s hold without flicker, breathing pulse, smooth fade-out, Reset clears immediately
         var cg = new CombatGlowEase();
         Check(cg.Level == 0f && !cg.Active, "combat glow starts at 0");
@@ -392,5 +392,22 @@ static class V130Checks
         Check(Math.Abs(inv.Span - 800) < 1 && Math.Abs(inv.AimSpan - 800) < 1, "auto-zoom clamps AutoMinSpan > FollowSpan to FollowSpan");
         inv.Step(1 / 60.0, true, 0, 0, double.NaN);
         Check(double.IsFinite(inv.Span) && Math.Abs(inv.AimSpan - 800) < 1, "auto-zoom handles NaN spread safely");
+
+        // combat zoom (default on): even with autozoom off and wide 310 m travel zoom, a tight grouped fight zooms in to 45 m and eases back out after hold
+        var cz = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 3100, AutoZoom = false, CombatZoom = true, CombatMinSpan = 450, Ease = 0.5 };
+        for (int i = 0; i < 300; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: false, combatSpread: 40);
+        Check(Math.Abs(cz.Span - 3100) < 5 && !cz.CombatZoomActive, "combat zoom idle stays at 310 m travel zoom");
+        for (int i = 0; i < 600; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 60);
+        Check(cz.CombatZoomActive && Math.Abs(cz.Span - 450) < 3, "combat zoom tightly frames close grouped fight at 45 m (" + cz.Span.ToString("0") + ")");
+        // 1.5s pause between swings stays zoomed in (within 3s hold)
+        for (int i = 0; i < 90; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: false, combatSpread: 60);
+        Check(cz.CombatZoomActive && cz.AimSpan < 500, "combat zoom holds across brief pauses between swings");
+        // after combat ends and hold expires, glides smoothly back out to 310 m
+        for (int i = 0; i < 600; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: false, combatSpread: 60);
+        Check(!cz.CombatZoomActive && Math.Abs(cz.Span - 3100) < 5, "combat zoom eases back out to 310 m after fight ends (" + cz.Span.ToString("0") + ")");
+        // off disables combat zoom completely
+        cz.CombatZoom = false;
+        for (int i = 0; i < 300; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
+        Check(!cz.CombatZoomActive && Math.Abs(cz.Span - 3100) < 5, "combat zoom off keeps normal zoom during combat");
     }
 }

@@ -25,11 +25,11 @@ namespace TimeLightMap
         public const int DefaultCorner = 2;                                // top right
         public const int DefaultMargin = 24, MaxMargin = 400;
         public const double MinZoom = 10, MaxZoom = 5000;                  // metres across the map
-        public const double DefaultZoom = 150, DefaultMinZoom = 50;
+        public const double DefaultZoom = 150, DefaultMinZoom = 50, DefaultCombatMinZoom = 45;
         public const double ZoomStep = 1.5;                                // 'topcam zoom in' / 'out' (and the hotkeys)
 
         public const string Words = "corner <top-left|top-right|bottom-left|bottom-right|free> [small|medium|large|<10..60>] | size <small|medium|large|<10..60>>"
-                                    + " | margin <0..400> | zoom <10..5000 metres across>|in|out|auto | minzoom <10..5000> | autozoom on|off | follow squad|selected|camera|off";
+                                    + " | margin <0..400> | zoom <10..5000 metres across>|in|out|auto | minzoom <10..5000> | autozoom on|off | combatzoom on|off | combatminzoom <10..500> | follow squad|selected|camera|off";
 
         // =====================================================================================================
         //  words
@@ -337,6 +337,8 @@ namespace TimeLightMap
             new Opt("zoom", "150", "metres across the map (10..5000; widest zoom when autozoom is on)"),
             new Opt("minzoom", "50", "closest metres across when your group is huddled together (with autozoom on; 10..5000)"),
             new Opt("autozoom", "on", "on: zooms in closer when your followed group is close together, out as they spread"),
+            new Opt("combatzoom", "on", "on: smoothly zooms in closer during a close grouped fight and eases back out afterward"),
+            new Opt("combatminzoom", "45", "closest metres across during a close grouped fight (with combatzoom on; 10..500)"),
             new Opt("pitch", "90", "90 looks straight down; lower, down to 35: tilted, heights show"),
             new Opt("yaw", "0", "the map's turn: 0 north up, 90 east up (0..360)"),
             new Opt("alpha", "1", "the map's strength: 1 solid, 0.5 half see-through (0..1)"),
@@ -385,6 +387,10 @@ namespace TimeLightMap
             "fightglow" => "combatglow",
             "redglow" => "combatglow",
             "combatborder" => "combatglow",
+            "fightzoom" => "combatzoom",
+            "actionzoom" => "combatzoom",
+            "battlezoom" => "combatzoom",
+            "combatclosezoom" => "combatminzoom",
             "towns" => "places",
             "foes" => "hostiles",
             "hostilelabels" => "foelabels",

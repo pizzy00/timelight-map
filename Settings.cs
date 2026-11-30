@@ -66,6 +66,12 @@ namespace TimeLightMap
         [Setting("Close zoom", Hint = "Closest metres across when your group is tightly grouped (with Auto zoom on)", Min = 10, Max = 500, Step = 5)]
         public float MinZoom { get; set; } = 50f;
 
+        [Setting("Combat zoom", Hint = "Smoothly zooms in closer during a close grouped fight and eases back out afterward")]
+        public bool CombatZoom { get; set; } = true;
+
+        [Setting("Combat close zoom", Hint = "Closest metres across during a close grouped fight (with Combat zoom on)", Min = 10, Max = 500, Step = 5)]
+        public float CombatMinZoom { get; set; } = 45f;
+
         [Setting("Tilt", Hint = "90 looks straight down; lower tilts the view so heights show", Min = 35, Max = 90, Step = 1)]
         public float Pitch { get; set; } = 90f;
 
@@ -149,7 +155,7 @@ namespace TimeLightMap
         internal static readonly (string Property, string Key)[] Rows =
         {
             ("Map", "map"), ("Corner", "corner"), ("Size", "size"), ("Shape", "shape"), ("Frame", "frame"), ("CombatGlow", "combatglow"), ("Follow", "follow"),
-            ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
+            ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("CombatZoom", "combatzoom"), ("CombatMinZoom", "combatminzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
             ("Hostiles", "hostiles"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("Routes", "routes"), ("Hurt", "hurt"),
             ("ScaleBar", "scale"), ("North", "north"), ("SquadBars", "squadbars"), ("Clock", "clock"), ("Cats", "cats"), ("Speed", "speed"),
             ("TextScale", "textscale"), ("HideWithUi", "hidewithui"), ("Keys", "keys"),
@@ -199,6 +205,8 @@ namespace TimeLightMap
                 case "zoom": Zoom = Number(text, (float)MapPrefs.MinZoom, (float)MapPrefs.MaxZoom, (float)MapPrefs.DefaultZoom); break;
                 case "autozoom": AutoZoom = Switch(text, true); break;
                 case "minzoom": MinZoom = Number(text, (float)MapPrefs.MinZoom, 500f, (float)MapPrefs.DefaultMinZoom); break;
+                case "combatzoom": CombatZoom = Switch(text, true); break;
+                case "combatminzoom": CombatMinZoom = Number(text, (float)MapPrefs.MinZoom, 500f, (float)MapPrefs.DefaultCombatMinZoom); break;
                 case "pitch": Pitch = Number(text, TopCam.MinPitch, 90f, 90f); break;
                 case "alpha": Alpha = Number(text, 0.1f, 1f, 1f); break;
                 case "quality": Quality = Pick(QualityOptions, text, "high"); break;
@@ -241,6 +249,8 @@ namespace TimeLightMap
             "zoom" => Zoom.ToString("0.#", Ci),
             "autozoom" => MapPrefs.OnOffWord(AutoZoom),
             "minzoom" => MinZoom.ToString("0.#", Ci),
+            "combatzoom" => MapPrefs.OnOffWord(CombatZoom),
+            "combatminzoom" => CombatMinZoom.ToString("0.#", Ci),
             "pitch" => Pitch.ToString("0.#", Ci),
             "alpha" => Alpha.ToString("0.##", Ci),
             "quality" => Quality,

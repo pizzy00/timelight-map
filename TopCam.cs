@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.7.0";
+        public const string Version = "1.8.0";
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -137,6 +137,7 @@ namespace TimeLightMap
         static CombatGlowEase _combatGlow;
         static float _combatGlowLevel;
         static bool _combatActive;
+        static double _combatSpread = -1;
 
         public static double LastDrawMs, LastBlitMs;
         public static long Draws;
@@ -340,6 +341,11 @@ namespace TimeLightMap
             if (Target.Mode == TargetMode.Follow || marks) ReadPack(host);
             else if (Pack.Count > 0) Pack.Clear();
 
+            // read combat state before NextView so both combat zoom and the rim glow share the same frame's action state
+            if (CombatGlowOn || (Target.Mode == TargetMode.Follow && Target.CombatZoom))
+                ReadCombatState(host, out _combatActive, out _combatSpread);
+            else { _combatActive = false; _combatSpread = -1; }
+
             // the view of this frame: the eased one is stepped even while the map is faded out, so it comes back in the right place
             var view = NextView(host, gpu, dt, rw / (float)rh);
             if (alpha <= 0f || (HideWithUi && UiHidden(host)))
@@ -388,7 +394,6 @@ namespace TimeLightMap
             }
 
             long t1 = Stopwatch.GetTimestamp();
-            _combatActive = CombatGlowOn && ReadCombatActive(host);
             _combatGlowLevel = CombatGlowOn ? _combatGlow.Step(_combatActive, dt) : 0f;
             int blitY = picture.Desc.Height - (top + rh);
             bool full = (shapes > 0 || alpha < 1f || Round || FrameOn || _combatGlowLevel > 0.001f) && !_fullBroken;
@@ -508,10 +513,14 @@ namespace TimeLightMap
             }
         }
 
-        /// <summary>True when any living player squad member is in combat or any awake hostile is actively fighting the player.</summary>
+        /// <summary>Detects whether the active squad is in combat or any awake hostile is fighting the player, and computes
+        /// the combat spread (active squad spread plus nearby attacking hostiles within 80 m) so combat zoom tightly frames
+        /// close grouped fights without getting dragged out by distant enemies.</summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        static bool ReadCombatActive(GameHost host)
+        static void ReadCombatState(GameHost host, out bool active, out double combatSpread)
         {
+            active = false;
+            combatSpread = Pack.HasCentre ? Pack.Spread : -1;
             try
             {
                 var session = host?.Session;
@@ -523,23 +532,33 @@ namespace TimeLightMap
                     {
                         var c = Pack.Who[i];
                         if (c == null) continue;
-                        if (chars.IsAlive(c.Id) && chars.Cold(c.Id.Slot)?.InCombat == true) return true;
+                        if (chars.IsAlive(c.Id) && chars.Cold(c.Id.Slot)?.InCombat == true) { active = true; break; }
                     }
                 }
                 var all = session?.CurrentSnapshot?.Characters;
                 if (all != null)
                 {
+                    const double nearFightUnits = 800.0; // 80 m
                     for (int i = 0; i < all.Count; i++)
                     {
                         var c = all[i];
                         if (c == null || c.IsPlayer || !c.FightsPlayer) continue;
                         if (c.Body is { } b && (b.Dead || b.Unconscious)) continue;
-                        return true;
+                        active = true;
+                        if (Pack.HasCentre)
+                        {
+                            var at = c.Position;
+                            if (float.IsFinite(at.X) && float.IsFinite(at.Z))
+                            {
+                                double dx = at.X - Pack.CentreX, dz = at.Z - Pack.CentreZ;
+                                double d = Math.Sqrt(dx * dx + dz * dz);
+                                if (d <= nearFightUnits && d > combatSpread) combatSpread = d;
+                            }
+                        }
                     }
                 }
             }
             catch { }
-            return false;
         }
 
         /// <summary>The map's strength now: eased (smoothstep) from where it was to the asked value over the asked time.</summary>
@@ -591,7 +610,7 @@ namespace TimeLightMap
             {
                 try
                 {
-                    Target.Step(dt, Pack.HasCentre, Pack.CentreX, Pack.CentreZ, Pack.Spread);
+                    Target.Step(dt, Pack.HasCentre, Pack.CentreX, Pack.CentreZ, Pack.Spread, _combatActive, _combatSpread);
                     (cx, cz, span) = (Target.Cx, Target.Cz, Target.Span);
                     eased = true;
                     if (Target.WaitingForPoint && host.Camera != null)
@@ -1301,6 +1320,18 @@ namespace TimeLightMap
                         return (false, "usage: topcam minzoom <10..5000>   (closest metres across when your group is huddled together, with autozoom on)");
                     Target.AutoMinSpan = minZoom * MapMath.UnitsPerMetre;
                     break;
+                case "combatzoom":
+                case "fightzoom":
+                case "actionzoom":
+                    if (!Switch(out bool combatZoom))
+                        return (false, "usage: topcam combatzoom on|off   (smoothly zoom in closer during a close grouped fight, back out afterward)");
+                    Target.CombatZoom = combatZoom;
+                    break;
+                case "combatminzoom":
+                    if (a.Count != 2 || !F(1, out float cMinZoom) || cMinZoom < MapPrefs.MinZoom || cMinZoom > 500f)
+                        return (false, "usage: topcam combatminzoom <10..500>   (closest metres across during a close grouped fight, with combatzoom on)");
+                    Target.CombatMinSpan = cMinZoom * MapMath.UnitsPerMetre;
+                    break;
                 case "follow":
                 {
                     string what = a.Count == 2 ? a[1].ToLowerInvariant() : "";
@@ -1462,6 +1493,8 @@ namespace TimeLightMap
             v["zoom"] = ZoomMetres.ToString("0.#", ci);
             v["minzoom"] = (Target.AutoMinSpan / MapMath.UnitsPerMetre).ToString("0.#", ci);
             v["autozoom"] = MapPrefs.OnOffWord(Target.AutoZoom);
+            v["combatzoom"] = MapPrefs.OnOffWord(Target.CombatZoom);
+            v["combatminzoom"] = (Target.CombatMinSpan / MapMath.UnitsPerMetre).ToString("0.#", ci);
             v["pitch"] = PitchAngle.Target.ToString("0.#", ci);
             v["yaw"] = yaw.ToString("0.#", ci);
             v["alpha"] = _alphaGoal.ToString("0.##", ci);
@@ -1568,7 +1601,11 @@ namespace TimeLightMap
             sb.Append(",\"target\":{\"mode\":\"").Append(Target.Mode.ToString().ToLowerInvariant()).Append('"');
             if (Target.Mode == TargetMode.Follow)
                 sb.Append(",\"span\":").Append(MapMath.Num(Target.FollowSpan)).Append(",\"autoZoom\":").Append(Target.AutoZoom ? "true" : "false")
-                  .Append(",\"minSpan\":").Append(MapMath.Num(Target.AutoMinSpan)).Append(",\"spread\":").Append(MapMath.Num(Pack.Spread))
+                  .Append(",\"minSpan\":").Append(MapMath.Num(Target.AutoMinSpan))
+                  .Append(",\"combatZoom\":").Append(Target.CombatZoom ? "true" : "false")
+                  .Append(",\"combatMinSpan\":").Append(MapMath.Num(Target.CombatMinSpan))
+                  .Append(",\"combatZoomActive\":").Append(Target.CombatZoomActive ? "true" : "false")
+                  .Append(",\"spread\":").Append(MapMath.Num(Pack.Spread))
                   .Append(",\"factor\":").Append(MapMath.Num(Target.SpanFactor, "0.##"))
                   .Append(",\"cx\":").Append(MapMath.Num(Target.AimCx)).Append(",\"cz\":").Append(MapMath.Num(Target.AimCz))
                   .Append(",\"aimSpan\":").Append(MapMath.Num(Target.AimSpan));
