@@ -2,6 +2,28 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.9.0 (2026-12-02)
+
+Built against MeitouClient 0.25.0; accepts 0.24.x and 0.25.x (`>=0.24.0 <0.26.0`, verified against 0.24.0 and 0.25.0).
+
+### New
+
+- **Stealth FOV cones and facing pointers (`fov`, default `stealth`; `fovstyle`, default `cone`).** Whenever any
+  member of your squad enters stealth, the 3D minimap renders crisp translucent field-of-view cones showing which way
+  nearby enemies (crimson red), town guards and neutral bystanders (warm amber), actively spotting watchers (bright
+  orange with an alert ring), and your own squad or allied NPCs (sky cyan) are looking. Sleeping and unconscious units
+  are skipped automatically. Choose `fov = stealth` (default, automatic while sneaking), `on` (always shown), or `off`,
+  and switch visual style between `fovstyle = cone` (translucent sight wedge), `arrow` (directional facing pointer), or
+  `both` (wedge plus facing pointer). Toggle on **Settings > Mods > TimeLight Map** (`Stealth FOV` / `FOV style`), in
+  `timelight-map.cfg`, or in the console (`topcam fov stealth | on | off`, `topcam fovstyle cone | arrow | both`).
+- **Running direction arrows for enemies and nearby NPCs (`runarrows`, on by default).** Moving hostiles and nearby
+  running allies (plus patrolling guards during stealth) now show crisp directional arrows in the direction they are
+  running, making flanking, pursuits, and retreats easy to read at a glance. Toggle on **Settings > Mods > TimeLight
+  Map** (`Running arrows`), in `timelight-map.cfg` (`runarrows = on | off`), or in the console (`topcam runarrows on | off`).
+- **Cleaner wildlife enemy labels.** Added generic wildlife faction buckets (`Wolves`, `Herbivore`, `Herbivores`,
+  `Swamp Creatures`, `No Faction`) so animals like Bonedogs, Wild Bulls, and Swamp Turtles always display their own
+  species name cleanly in `foelabels`.
+
 ## 1.8.0 (2026-11-29)
 
 Built against MeitouClient 0.24.0; accepts 0.24.x (verified against 0.24.0 and 0.24.1).

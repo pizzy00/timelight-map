@@ -8,7 +8,7 @@ static class PrefsChecks
 {
     static string Flat(System.Collections.Generic.List<string[]> list) => string.Join("|", list.Select(l => string.Join(" ", l)));
 
-    const string Marks = "marks on|layer names on|layer foes on|foelabels auto|layer traders on|layer towns on|layer cone on|layer arrows on|layer route on|layer hurt on|layer scale on|layer north on|squadbars off|clock off|cats off|speed off";
+    const string Marks = "marks on|layer names on|layer foes on|foelabels auto|layer traders on|layer towns on|layer cone on|layer arrows on|runarrows on|fov stealth|fovstyle cone|layer route on|layer hurt on|layer scale on|layer north on|squadbars off|clock off|cats off|speed off";
     const string Keys = "keys on|bind toggle N|bind big Shift+N|bind zoomin Equal|bind zoomout Minus";
     const string DefaultRun = "corner top-right|size medium|margin 24|shape square|frame off|combatglow on|follow squad|zoom 150|minzoom 50|autozoom on|combatzoom on|combatminzoom 45|pitch 90 --over 0|yaw 0 --over 0|alpha 1|quality high|"
                               + Marks + "|textscale 1|hidewithui on|" + Keys + "|on";
@@ -82,5 +82,23 @@ static class PrefsChecks
         // a pitch from the file is set at once
         list = MapPrefs.Commands("pitch = 60", out faults);
         Check(Flat(list).Contains("|pitch 60 --over 0|"), "pitch from the file: at once");
+
+        // stealth FOV, FOV style, and running arrows: parsing, defaults, and aliases
+        Check(MapPrefs.Fov("stealth", out var fm) && fm == FovMode.Stealth
+              && MapPrefs.Fov("auto", out fm) && fm == FovMode.Stealth
+              && MapPrefs.Fov("on", out fm) && fm == FovMode.On
+              && MapPrefs.Fov("always", out fm) && fm == FovMode.On
+              && MapPrefs.Fov("off", out fm) && fm == FovMode.Off
+              && !MapPrefs.Fov("maybe", out _), "fov mode words");
+        Check(MapPrefs.FovWord(FovMode.Stealth) == "stealth" && MapPrefs.FovWord(FovMode.On) == "on" && MapPrefs.FovWord(FovMode.Off) == "off", "fov canonical words");
+        Check(MapPrefs.FovStyleParse("cone", out var fs) && fs == FovStyle.Cone
+              && MapPrefs.FovStyleParse("wedge", out fs) && fs == FovStyle.Cone
+              && MapPrefs.FovStyleParse("arrow", out fs) && fs == FovStyle.Arrow
+              && MapPrefs.FovStyleParse("both", out fs) && fs == FovStyle.Both
+              && !MapPrefs.FovStyleParse("square", out _), "fovstyle words");
+        Check(MapPrefs.FovStyleWord(FovStyle.Cone) == "cone" && MapPrefs.FovStyleWord(FovStyle.Arrow) == "arrow" && MapPrefs.FovStyleWord(FovStyle.Both) == "both", "fovstyle canonical words");
+        list = MapPrefs.Commands("stealthfov = on\nfovshape = both\nfoearrows = off", out faults);
+        Check(faults.Count == 0 && Flat(list).Contains("|runarrows off|fov on|fovstyle both|"),
+            "fov / fovstyle / runarrows config aliases: " + Flat(list));
     }
 }

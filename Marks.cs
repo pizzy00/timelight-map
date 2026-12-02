@@ -144,12 +144,15 @@ namespace TimeLightMap
     {
         public const int MaxShapes = 256, MaxPeople = 48, MaxHostiles = 48, MaxTraders = 24, MaxText = 96, MaxRouteShapes = 72;
 
-        // shape kinds (the shader's; it also knows 7, a plain filled triangle): 8 is a triangle that fades away from its first corner
-        const float Disc = 0, Hollow = 1, Ring = 2, Diamond = 3, Line = 4, Dots = 5, Triangle = 6, TriFade = 8;
+        // shape kinds (the shader's; it also knows 7, a plain filled triangle): 8 is a triangle that fades away from its first corner;
+        // 9 is an analytic circular FOV sector (apex, unit dir, radius px, cos half-angle)
+        const float Disc = 0, Hollow = 1, Ring = 2, Diamond = 3, Line = 4, Dots = 5, Triangle = 6, TriFade = 8, FovCone = 9;
         // palette slots (the shader's palette has 32; the rest stay empty)
         const float PalSquad = 0, PalLeader = 1, PalHostile = 2, PalRing = 3, PalLead = 4, PalChrome = 5, PalPlace = 6,
             PalConeFill = 7, PalConeEdge = 8, PalConeArc = 9, PalBack = 10, PalOther = 11, PalRoute = 12, PalRouteFar = 13,
-            PalHurt = 14, PalHurtBad = 15, PalTrader = 16;
+            PalHurt = 14, PalHurtBad = 15, PalTrader = 16,
+            PalFovFoe = 17, PalFovFoeEdge = 18, PalFovNeutral = 19, PalFovNeutralEdge = 20,
+            PalFovFriend = 21, PalFovFriendEdge = 22, PalFovAlert = 23, PalFovAlertEdge = 24;
         const float BackAlpha = 0.74f;          // the dark pill behind each text on the map (so it reads on bright ground)
         public const int PaletteSlots = 32;
         public const float ConeMinPx = 30f;     // the shortest view cone on the map, pixels
@@ -167,6 +170,12 @@ namespace TimeLightMap
         public static int LastTraders;
         public static FoeLabelMode FoeLabels = FoeLabelMode.Auto;
         public static int LastFoeLabels;
+        public static FovMode Fov = FovMode.Stealth;
+        public static FovStyle FovLook = FovStyle.Cone;
+        public static bool RunArrows = true;
+        public static bool LastStealthActive;
+        public static int LastSneakers, LastFovCones, LastRunArrows;
+        public static string FovError, RunArrowError;
         public static bool ShowSquadBars, ShowClock, ShowCats, ShowSpeed;
         public static string HudError;
         public static string Error;
@@ -220,6 +229,14 @@ namespace TimeLightMap
                 1.00f, 0.58f, 0.12f, 1f,      // 14 hurt: orange ring
                 0.95f, 0.13f, 0.10f, 1f,      // 15 badly hurt: red ring
                 0.24f, 0.94f, 0.58f, 1f,      // 16 moving trader / trade caravan: emerald green
+                1.00f, 0.22f, 0.18f, 0.50f,   // 17 hostile FOV cone: crimson red
+                1.00f, 0.34f, 0.28f, 0.96f,   // 18 hostile FOV facing pointer
+                1.00f, 0.76f, 0.22f, 0.44f,   // 19 neutral guard / bystander FOV cone: warm amber
+                1.00f, 0.82f, 0.34f, 0.92f,   // 20 neutral anchor dot & arrow
+                0.30f, 0.86f, 1.00f, 0.44f,   // 21 friendly / allied / squad FOV cone: sky cyan
+                0.42f, 0.90f, 1.00f, 0.94f,   // 22 friendly / allied anchor dot & arrow
+                1.00f, 0.46f, 0.08f, 0.64f,   // 23 alert watcher FOV cone (noticing/detecting sneaker): bright orange
+                1.00f, 0.56f, 0.14f, 0.98f,   // 24 alert watcher pointer & ring
             };
             Array.Copy(used, p, used.Length);
             return p;
@@ -289,8 +306,28 @@ namespace TimeLightMap
         static readonly PlaceLayout PlaceSpots = new PlaceLayout();      // where the place, trader and foe labels' texts go (round your people)
         static readonly FoeClusterer FoeGroups = new FoeClusterer();
         static readonly float[] _foeX = new float[MaxHostiles], _foeY = new float[MaxHostiles];
-        static readonly bool[] _foeFight = new bool[MaxHostiles];
+        static readonly bool[] _foeFight = new bool[MaxHostiles], _foeMove = new bool[MaxHostiles];
+        static readonly double[] _foeHx = new double[MaxHostiles], _foeHz = new double[MaxHostiles];
         static int _foeCount;
+        static readonly Heading FoeWalk = new Heading();
+        static readonly Heading NpcWalk = new Heading();
+
+        struct FovItem
+        {
+            public float Px, Py, Dx, Dy, RadPx, DotR;
+            public FovSide Side;
+            public bool DrawDot;
+            public double Score;
+        }
+        static readonly FovItem[] _fovItems = new FovItem[UnitFov.MaxCones];
+        static int _fovCount;
+        static readonly double[] _sneakX = new double[Pack.Max], _sneakZ = new double[Pack.Max];
+        static readonly double[] _watchX = new double[64], _watchZ = new double[64];
+
+        const int MaxNpcRun = 32;
+        static readonly float[] _npcX = new float[MaxNpcRun], _npcY = new float[MaxNpcRun], _npcPal = new float[MaxNpcRun];
+        static readonly double[] _npcHx = new double[MaxNpcRun], _npcHz = new double[MaxNpcRun];
+        static int _npcRunCount;
         static readonly RoutePlan Route = new RoutePlan();
         static readonly string[] _placeText = new string[PlaceLayout.Max];
         static readonly byte[] _placeStyle = new byte[PlaceLayout.Max];
@@ -369,6 +406,8 @@ namespace TimeLightMap
                 (_round, _rw, _rh, _radius) = (round, rw, rh, MapShape.Radius(rw, rh));
                 _coneDrawn = false;
                 LastArrows = LastRoutes = LastRoutesSkipped = LastHurt = LastWaypointsDrawn = LastWaypointDots = 0;
+                LastStealthActive = false;
+                LastSneakers = LastFovCones = LastRunArrows = _fovCount = _npcRunCount = 0;
                 if (v.Valid && rw >= 16 && rh >= 16 && v.Span > 0 && v.SpanZ > 0)
                 {
                     int lay = Layers;
@@ -377,15 +416,17 @@ namespace TimeLightMap
                     _limit = MaxShapes - Math.Min(people * each, MaxShapes / 2);
                     PeopleLayout(v, rw, rh, lay, gameSeconds);      // first, so the place labels can keep off the names and dots
                     if (MapLayers.On(lay, MapLayers.Cone)) ConeLayer(cam, v, rw, rh);
+                    if (Fov != FovMode.Off || RunArrows) FovAndNpcLayer(host, v, rw, rh, gameSeconds);
                     if (MapLayers.On(lay, MapLayers.Route)) RouteLayer(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.Route) && _waypoints != null && WaypointError == null) WaypointLayer(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.Scale)) ScaleBar(v, rw, rh);
                     if (MapLayers.On(lay, MapLayers.North)) North(v, rw, rh);
                     if (ShowClock || ShowCats || ShowSpeed) HudInfoLayer(host, rw, rh, lay);
-                    if (MapLayers.On(lay, MapLayers.Foes)) FoesCollect(host, v, rw, rh);
+                    if (MapLayers.On(lay, MapLayers.Foes)) FoesCollect(host, v, rw, rh, gameSeconds);
                     else { _foeCount = 0; LastHostiles = 0; LastFoeLabels = 0; FoeGroups.Clear(); }
                     Places(host, v, rw, rh, lay, gameSeconds);
-                    if (MapLayers.On(lay, MapLayers.Foes)) FoesDraw();
+                    if (_fovCount > 0 || _npcRunCount > 0) FovAndNpcDrawForeground(v, rw, rh);
+                    if (MapLayers.On(lay, MapLayers.Foes)) FoesDraw(v, rw, rh);
                     _limit = MaxShapes;
                     PeopleDraw(v, rw, rh);
                     if (ShowSquadBars) ReadSquadBarsLayer(host);
@@ -1105,12 +1146,18 @@ namespace TimeLightMap
 
         /// <summary>Collects every visible character hostile to or fighting the player (active fighters first so large
         /// crowds never hide attackers) and feeds FoeGroups so clustered red faction/type labels can be laid out with
-        /// Places before FoesDraw renders the red dots on top.</summary>
-        static void FoesCollect(GameHost host, in MapView v, float rw, float rh)
+        /// Places before FoesDraw renders the red dots (and optional running arrows) on top.</summary>
+        static void FoesCollect(GameHost host, in MapView v, float rw, float rh, double gameSeconds)
         {
             int drawn = 0;
             FoeGroups.Clear();
             bool wantLabels = FoeLabels != FoeLabelMode.Off;
+            bool trackRun = RunArrows;
+            if (trackRun)
+            {
+                try { FoeWalk.BeginFrame(); }
+                catch (Exception e) { trackRun = RunArrowsFail(e); }
+            }
             var all = host.Session?.CurrentSnapshot?.Characters;
             if (all != null)
             {
@@ -1134,6 +1181,16 @@ namespace TimeLightMap
                         _foeX[drawn] = px;
                         _foeY[drawn] = py;
                         _foeFight[drawn] = c.FightsPlayer;
+                        bool moving = false;
+                        double hx = 0, hz = 0;
+                        if (trackRun)
+                        {
+                            try { moving = FoeWalk.Step(Pack.KeyOf(c), at.X, at.Z, gameSeconds, out hx, out hz); }
+                            catch (Exception e) { trackRun = RunArrowsFail(e); }
+                        }
+                        _foeMove[drawn] = moving;
+                        _foeHx[drawn] = hx;
+                        _foeHz[drawn] = hz;
                         if (wantLabels)
                         {
                             string fname = null;
@@ -1143,6 +1200,11 @@ namespace TimeLightMap
                         drawn++;
                     }
                 }
+            }
+            if (trackRun)
+            {
+                try { FoeWalk.EndFrame(); }
+                catch (Exception e) { RunArrowsFail(e); }
             }
             _foeCount = drawn;
             LastHostiles = drawn;
@@ -1176,10 +1238,298 @@ namespace TimeLightMap
             LastFoeLabels = added;
         }
 
-        static void FoesDraw()
+        static void FoesDraw(in MapView v, float rw, float rh)
         {
+            if (RunArrows)
+                for (int i = _foeCount - 1; i >= 0; i--)
+                    if (_foeMove[i])
+                        Arrow(v, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, _foeHx[i], _foeHz[i], PalHostile, rw, rh, countAsRun: true);
             for (int i = _foeCount - 1; i >= 0; i--)
                 Shape(Disc, _foeX[i], _foeY[i], _foeFight[i] ? 5.0f : 4.3f, 0f, 0f, PalHostile, 0f);
+        }
+
+        static bool RunArrowsFail(Exception e)
+        {
+            RunArrows = false;
+            RunArrowError = e.GetType().Name + ": " + e.Message;
+            Log.Error("topcam: running arrows switched off after an error (the other marks stay): " + e);
+            try { FoeWalk.Clear(); NpcWalk.Clear(); } catch { }
+            return false;
+        }
+
+        /// <summary>Stealth/always unit FOV cones (enemy, neutral guard, friendly/squad) and nearby moving allied/neutral
+        /// NPC running arrows. Translucent FOV wedges are emitted immediately under all other marks; anchor dots, NPC
+        /// running arrows, and optional FOV facing pointers are drawn by <see cref="FovAndNpcDrawForeground"/>.</summary>
+        static void FovAndNpcLayer(GameHost host, in MapView v, float rw, float rh, double gameSeconds)
+        {
+            try
+            {
+                FovAndNpcCollect(host, v, rw, rh, gameSeconds);
+            }
+            catch (Exception e)
+            {
+                Fov = FovMode.Off;
+                _fovCount = 0;
+                _npcRunCount = 0;
+                FovError = e.GetType().Name + ": " + e.Message;
+                Log.Error("topcam: unit FOV indicators switched off after an error (the other marks stay): " + e);
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void FovAndNpcCollect(GameHost host, in MapView v, float rw, float rh, double gameSeconds)
+        {
+            int sneakers = 0, watchers = 0;
+            for (int i = 0; i < Pack.Count; i++)
+            {
+                var p = Pack.Who[i];
+                if (p == null) continue;
+                bool sneaking = (p.Orders & CharacterOrders.Sneak) != 0 || p.Stealth.HasValue;
+                if (!sneaking) continue;
+                _sneakX[sneakers] = Pack.X[i];
+                _sneakZ[sneakers] = Pack.Z[i];
+                sneakers++;
+                var wl = p.Watchers;
+                if (wl != null)
+                {
+                    for (int k = 0; k < wl.Count && watchers < _watchX.Length; k++)
+                    {
+                        var w = wl[k];
+                        if (w.Level < StealthExposure.Noticed) continue;
+                        if (!float.IsFinite(w.Position.X) || !float.IsFinite(w.Position.Z)) continue;
+                        _watchX[watchers] = w.Position.X;
+                        _watchZ[watchers] = w.Position.Z;
+                        watchers++;
+                    }
+                }
+            }
+            LastSneakers = sneakers;
+            bool stealthActive = sneakers > 0;
+            LastStealthActive = stealthActive;
+
+            bool showFov = Fov != FovMode.Off
+                && (Fov == FovMode.On || stealthActive)
+                && v.Span <= UnitFov.MaxMapSpanUnits;
+            bool trackNpcRun = RunArrows;
+            if (!showFov && !trackNpcRun) return;
+
+            double anchorX = sneakers > 0 ? _sneakX[0] : (Pack.HasCentre ? Pack.CentreX : v.Cx);
+            double anchorZ = sneakers > 0 ? _sneakZ[0] : (Pack.HasCentre ? Pack.CentreZ : v.Cz);
+
+            if (trackNpcRun)
+            {
+                try { NpcWalk.BeginFrame(); }
+                catch (Exception e) { trackNpcRun = RunArrowsFail(e); }
+            }
+
+            try
+            {
+                var pop = host.PopData;
+                int playerFaction = pop != null ? pop.PlayerFaction : -1;
+                var relations = pop?.Relations;
+                var all = host.Session?.CurrentSnapshot?.Characters;
+
+                if (all != null)
+                {
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        var c = all[i];
+                        if (c == null || c.IsPlayer) continue;
+                        if (c.Asleep || c.Down || !c.Conscious) continue;
+                        if (c.Body is { } body && (body.Dead || body.Unconscious || body.Coma)) continue;
+
+                        bool hostile = c.HostileToPlayer || c.FightsPlayer
+                            || (relations != null && playerFaction >= 0 && c.Faction >= 0 && relations.IsHostile(c.Faction, playerFaction));
+                        bool ally = !hostile && relations != null && playerFaction >= 0 && c.Faction >= 0
+                            && relations.IsAlly(c.Faction, playerFaction);
+
+                        bool wantFov = showFov && (hostile || ally || stealthActive);
+                        bool wantRun = trackNpcRun && !hostile && (ally || stealthActive);
+                        if (!wantFov && !wantRun) continue;
+
+                        var raw = c.Position;
+                        if (!float.IsFinite(raw.X) || !float.IsFinite(raw.Z)) continue;
+                        v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
+                        if (!Inside(px, py, rw, rh, -60f)) continue;
+
+                        var at = host.DrawnPosition(c);
+                        if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
+                        v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
+                        if (!Inside(px, py, rw, rh, -8f)) continue;
+
+                        if (wantRun && _npcRunCount < MaxNpcRun)
+                        {
+                            bool moving = false;
+                            double hx = 0, hz = 0;
+                            try { moving = NpcWalk.Step(Pack.KeyOf(c), at.X, at.Z, gameSeconds, out hx, out hz); }
+                            catch (Exception e) { trackNpcRun = RunArrowsFail(e); }
+                            if (moving)
+                            {
+                                _npcX[_npcRunCount] = px;
+                                _npcY[_npcRunCount] = py;
+                                _npcPal[_npcRunCount] = ally ? PalFovFriendEdge : PalFovNeutralEdge;
+                                _npcHx[_npcRunCount] = hx;
+                                _npcHz[_npcRunCount] = hz;
+                                _npcRunCount++;
+                            }
+                        }
+
+                        if (!wantFov) continue;
+
+                        double distSq = NearestDistSq(at.X, at.Z, sneakers, anchorX, anchorZ);
+                        // In stealth mode, keep neutral guards/bystanders within 75 m of a sneaking member so towns stay readable
+                        if (!hostile && !ally && distSq > 750.0 * 750.0) continue;
+
+                        bool alert = false;
+                        for (int w = 0; w < watchers; w++)
+                        {
+                            double wdx = raw.X - _watchX[w], wdz = raw.Z - _watchZ[w];
+                            if (wdx * wdx + wdz * wdz <= 225.0) { alert = true; break; }
+                        }
+
+                        float yaw = float.IsFinite(c.DrawYaw) ? c.DrawYaw : c.Yaw;
+                        if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
+
+                        FovSide side = UnitFov.Classify(false, hostile, ally, alert);
+                        double score = UnitFov.PriorityScore(side, distSq);
+                        InsertFov(new FovItem
+                        {
+                            Px = px,
+                            Py = py,
+                            Dx = dx,
+                            Dy = dy,
+                            RadPx = radPx,
+                            DotR = hostile ? (c.FightsPlayer ? 5.0f : 4.3f) : 3.3f,
+                            Side = side,
+                            DrawDot = !hostile && !c.IsTrader,
+                            Score = score,
+                        });
+                    }
+                }
+
+                // Friendly FOV cones for your own active squad members while FOV is active
+                if (showFov)
+                {
+                    int squadN = Math.Min(Pack.Squad > 0 ? Pack.Squad : Pack.Count, 12);
+                    for (int i = 0; i < squadN; i++)
+                    {
+                        var p = Pack.Who[i];
+                        if (p == null || p.Asleep || p.Down || !p.Conscious) continue;
+                        if (p.Body is { } pb && (pb.Dead || pb.Unconscious || pb.Coma)) continue;
+                        v.ToPixel(Pack.X[i], Pack.Y[i], Pack.Z[i], rw, rh, out float px, out float py);
+                        if (!Inside(px, py, rw, rh, -8f)) continue;
+                        float yaw = float.IsFinite(p.DrawYaw) ? p.DrawYaw : p.Yaw;
+                        if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
+                        double distSq = (Pack.X[i] - anchorX) * (Pack.X[i] - anchorX) + (Pack.Z[i] - anchorZ) * (Pack.Z[i] - anchorZ);
+                        InsertFov(new FovItem
+                        {
+                            Px = px,
+                            Py = py,
+                            Dx = dx,
+                            Dy = dy,
+                            RadPx = radPx,
+                            DotR = i == 0 ? 6f : 5f,
+                            Side = FovSide.Friendly,
+                            DrawDot = false,
+                            Score = UnitFov.PriorityScore(FovSide.Friendly, distSq),
+                        });
+                    }
+                }
+            }
+            finally
+            {
+                if (trackNpcRun)
+                {
+                    try { NpcWalk.EndFrame(); }
+                    catch (Exception e) { RunArrowsFail(e); }
+                }
+            }
+
+            // Emit translucent FOV wedges right now (under routes, dots, and labels)
+            if (showFov && (FovLook == FovStyle.Cone || FovLook == FovStyle.Both))
+            {
+                for (int i = 0; i < _fovCount; i++)
+                {
+                    ref readonly var it = ref _fovItems[i];
+                    Shape(FovCone, it.Px, it.Py, it.Dx, it.Dy, it.RadPx, FovFillPal(it.Side), UnitFov.CosHalfAngle);
+                }
+            }
+            LastFovCones = _fovCount;
+        }
+
+        static double NearestDistSq(double x, double z, int sneakers, double fallbackX, double fallbackZ)
+        {
+            if (sneakers <= 0)
+            {
+                double dx = x - fallbackX, dz = z - fallbackZ;
+                return dx * dx + dz * dz;
+            }
+            double best = double.MaxValue;
+            for (int i = 0; i < sneakers; i++)
+            {
+                double dx = x - _sneakX[i], dz = z - _sneakZ[i];
+                double d2 = dx * dx + dz * dz;
+                if (d2 < best) best = d2;
+            }
+            return best;
+        }
+
+        static void InsertFov(in FovItem item)
+        {
+            if (_fovCount < _fovItems.Length)
+            {
+                _fovItems[_fovCount++] = item;
+                return;
+            }
+            int worst = 0;
+            double worstScore = _fovItems[0].Score;
+            for (int i = 1; i < _fovItems.Length; i++)
+                if (_fovItems[i].Score < worstScore) (worst, worstScore) = (i, _fovItems[i].Score);
+            if (item.Score > worstScore) _fovItems[worst] = item;
+        }
+
+        static float FovFillPal(FovSide side) => side switch
+        {
+            FovSide.Alert => PalFovAlert,
+            FovSide.Hostile => PalFovFoe,
+            FovSide.Neutral => PalFovNeutral,
+            _ => PalFovFriend,
+        };
+
+        static float FovEdgePal(FovSide side) => side switch
+        {
+            FovSide.Alert => PalFovAlertEdge,
+            FovSide.Hostile => PalFovFoeEdge,
+            FovSide.Neutral => PalFovNeutralEdge,
+            _ => PalFovFriendEdge,
+        };
+
+        /// <summary>Draws foreground elements of FOV and moving NPCs: neutral/friendly anchor dots, NPC running arrows,
+        /// alert rings, and directional FOV facing pointers when <see cref="FovLook"/> is Arrow or Both.</summary>
+        static void FovAndNpcDrawForeground(in MapView v, float rw, float rh)
+        {
+            for (int i = 0; i < _npcRunCount; i++)
+            {
+                Arrow(v, _npcX[i], _npcY[i], 3.3f, _npcHx[i], _npcHz[i], _npcPal[i], rw, rh, countAsRun: true);
+                Shape(Disc, _npcX[i], _npcY[i], 3.3f, 0f, 0f, _npcPal[i], 0f);
+            }
+            bool drawPointer = FovLook == FovStyle.Arrow || FovLook == FovStyle.Both;
+            for (int i = 0; i < _fovCount; i++)
+            {
+                ref readonly var it = ref _fovItems[i];
+                float edgePal = FovEdgePal(it.Side);
+                if (drawPointer)
+                {
+                    float tipDist = it.DotR + (FovLook == FovStyle.Arrow ? 10.5f : 8.5f);
+                    float len = FovLook == FovStyle.Arrow ? 9.5f : 7.5f;
+                    float halfW = FovLook == FovStyle.Arrow ? 5.0f : 4.2f;
+                    Shape(Triangle, it.Px + it.Dx * tipDist, it.Py + it.Dy * tipDist, it.Dx, it.Dy, len, edgePal, halfW);
+                }
+                if (it.Side == FovSide.Alert)
+                    Shape(Ring, it.Px, it.Py, it.DotR + 3.2f, 1.8f, 0f, PalFovAlertEdge, 0f);
+                if (it.DrawDot)
+                    Shape(Disc, it.Px, it.Py, it.DotR, 0f, 0f, edgePal, 0f);
+            }
         }
 
         /// <summary>The main camera's view cone (ViewCone), under everything else: a fan of triangles from the eye's ground
@@ -1399,9 +1749,9 @@ namespace TimeLightMap
             LastRoutesSkipped = plan.Skipped;
         }
 
-        /// <summary>A heading arrow on a dot: a short shaft and a head, pointing the way he walks (a level world direction) as the
-        /// map shows it (turned, tilted, flipped), in the dot's colour, under the dot.</summary>
-        static void Arrow(in MapView v, float x, float y, float r, double wx, double wz, float pal, float rw, float rh)
+        /// <summary>A heading arrow on a dot: a short shaft and a head, pointing the way he walks or runs (a level world
+        /// direction) as the map shows it (turned, tilted, flipped), in the dot's colour, under the dot.</summary>
+        static void Arrow(in MapView v, float x, float y, float r, double wx, double wz, float pal, float rw, float rh, bool countAsRun = false)
         {
             v.DirToPixel(wx, wz, rw, rh, out float dx, out float dy);
             float len = MathF.Sqrt(dx * dx + dy * dy);
@@ -1410,7 +1760,8 @@ namespace TimeLightMap
             float tip = r + ArrowReach;
             Shape(Line, x + dx * (r + 1f), y + dy * (r + 1f), x + dx * (tip - 6f), y + dy * (tip - 6f), 2.4f, pal, 1f);
             Shape(Triangle, x + dx * tip, y + dy * tip, dx, dy, 7f, pal, 4.5f);
-            LastArrows++;
+            if (countAsRun) LastRunArrows++;
+            else LastArrows++;
         }
 
         /// <summary>Your people's layout (drawn later by PeopleDraw): dots always (the active squad's white, its leader gold, the
@@ -1727,9 +2078,11 @@ namespace TimeLightMap
                 Palette[(int)PalConeFill * 4 + 3] = 0.18f;
                 PaletteVersion++;
             }
-            PlacesError = TradersError = ConeError = ArrowError = RouteError = WaypointError = HudError = null;
+            PlacesError = TradersError = ConeError = ArrowError = RouteError = WaypointError = HudError = FovError = RunArrowError = null;
             Walk.Clear();
             TraderWalk.Clear();
+            FoeWalk.Clear();
+            NpcWalk.Clear();
             Layout.Forget();
             PlaceSpots.Forget();
         }
@@ -1823,6 +2176,43 @@ namespace TimeLightMap
                     if (a.Count != 2 || !MapPrefs.FoeLabels(a[1], out var mode))
                         return "usage: topcam foelabels auto|on|off   (auto: labels enemies attacking your squad; on: all visible hostiles; off: red dots only)";
                     FoeLabels = mode;
+                    return "";
+                }
+                case "runarrows":
+                case "foearrows":
+                case "enemyarrows":
+                case "movearrows":
+                case "runningarrows":
+                case "npcarrows":
+                {
+                    if (a.Count != 2 || !MapPrefs.OnOff(a[1], out bool on))
+                        return "usage: topcam runarrows on|off   (directional arrows on running enemies and nearby moving allies / NPCs)";
+                    RunArrows = on;
+                    if (on) RunArrowError = null;
+                    else { FoeWalk.Clear(); NpcWalk.Clear(); }
+                    return "";
+                }
+                case "fov":
+                case "stealthfov":
+                case "fovcones":
+                case "fovcone":
+                case "vision":
+                case "sight":
+                {
+                    if (a.Count != 2 || !MapPrefs.Fov(a[1], out var mode))
+                        return "usage: topcam fov stealth|on|off   (stealth: enemy, guard and friendly FOV cones while sneaking; on: always; off: hidden)";
+                    Fov = mode;
+                    if (mode != FovMode.Off) FovError = null;
+                    return "";
+                }
+                case "fovstyle":
+                case "fovshape":
+                case "visionstyle":
+                case "conestyle":
+                {
+                    if (a.Count != 2 || !MapPrefs.FovStyleParse(a[1], out var style))
+                        return "usage: topcam fovstyle cone|arrow|both   (cone: translucent sight wedge; arrow: directional facing pointer; both: cone and pointer)";
+                    FovLook = style;
                     return "";
                 }
                 case "squadbars":
@@ -1961,6 +2351,16 @@ namespace TimeLightMap
               .Append(",\"error\":").Append(MapMath.JsonText(WaypointError)).Append('}');
             sb.Append(",\"arrows\":{\"drawn\":").Append(LastArrows).Append(",\"tracked\":").Append(Walk.Count)
               .Append(",\"error\":").Append(MapMath.JsonText(ArrowError)).Append('}');
+            sb.Append(",\"runArrows\":{\"on\":").Append(RunArrows ? "true" : "false")
+              .Append(",\"drawn\":").Append(LastRunArrows)
+              .Append(",\"tracked\":").Append(FoeWalk.Count + NpcWalk.Count)
+              .Append(",\"error\":").Append(MapMath.JsonText(RunArrowError)).Append('}');
+            sb.Append(",\"fov\":{\"mode\":").Append(MapMath.JsonText(MapPrefs.FovWord(Fov)))
+              .Append(",\"style\":").Append(MapMath.JsonText(MapPrefs.FovStyleWord(FovLook)))
+              .Append(",\"active\":").Append(LastStealthActive ? "true" : "false")
+              .Append(",\"sneakers\":").Append(LastSneakers)
+              .Append(",\"cones\":").Append(LastFovCones)
+              .Append(",\"error\":").Append(MapMath.JsonText(FovError)).Append('}');
             sb.Append(",\"routes\":{\"drawn\":").Append(LastRoutes).Append(",\"same\":").Append(LastRoutesSkipped)
               .Append(",\"error\":").Append(MapMath.JsonText(RouteError)).Append('}');
             sb.Append(",\"hurt\":").Append(LastHurt);

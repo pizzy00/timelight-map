@@ -101,6 +101,46 @@ namespace TimeLightMap
             _ => "auto",
         };
 
+        /// <summary>Unit FOV mode: stealth (on automatically while sneaking), on (always), off.</summary>
+        public static bool Fov(string word, out FovMode mode)
+        {
+            switch ((word ?? "").Trim().ToLowerInvariant())
+            {
+                case "stealth": case "sneak": case "sneaking": case "auto": mode = FovMode.Stealth; return true;
+                case "on": case "always": case "all": case "true": case "1": case "yes": mode = FovMode.On; return true;
+                case "off": case "none": case "false": case "0": case "no": mode = FovMode.Off; return true;
+            }
+            mode = FovMode.Stealth;
+            return false;
+        }
+
+        public static string FovWord(FovMode mode) => mode switch
+        {
+            FovMode.Off => "off",
+            FovMode.On => "on",
+            _ => "stealth",
+        };
+
+        /// <summary>Unit FOV display style: cone (translucent sight wedge), arrow (facing pointer), or both.</summary>
+        public static bool FovStyleParse(string word, out FovStyle style)
+        {
+            switch ((word ?? "").Trim().ToLowerInvariant())
+            {
+                case "cone": case "cones": case "wedge": case "fan": style = FovStyle.Cone; return true;
+                case "arrow": case "arrows": case "pointer": case "dart": style = FovStyle.Arrow; return true;
+                case "both": case "all": case "cone+arrow": style = FovStyle.Both; return true;
+            }
+            style = FovStyle.Cone;
+            return false;
+        }
+
+        public static string FovStyleWord(FovStyle style) => style switch
+        {
+            FovStyle.Arrow => "arrow",
+            FovStyle.Both => "both",
+            _ => "cone",
+        };
+
         /// <summary>The map's shape: square (the window's own map shape, about 10:7) or round (a circle).</summary>
         public static bool Shape(string word, out bool round)
         {
@@ -351,6 +391,9 @@ namespace TimeLightMap
             new Opt("places", "on", "names of the towns and places you have discovered"),
             new Opt("cone", "on", "the dotted cone showing where the main camera looks"),
             new Opt("arrows", "on", "small arrows on your people while they walk"),
+            new Opt("runarrows", "on", "directional arrows on running enemies and nearby moving allies / NPCs"),
+            new Opt("fov", "stealth", "stealth (enemy, guard and friendly FOV cones while sneaking) | on (always) | off"),
+            new Opt("fovstyle", "cone", "cone (translucent sight wedge) | arrow (facing pointer) | both (cone + pointer)"),
             new Opt("routes", "on", "where your selected people are walking to (their path and its end)"),
             new Opt("hurt", "on", "an orange or red ring on anyone badly hurt"),
             new Opt("scale", "on", "the scale bar"),
@@ -404,6 +447,22 @@ namespace TimeLightMap
             "merchant" => "traders",
             "route" => "routes",
             "waypoints" => "routes",
+            "foearrows" => "runarrows",
+            "enemyarrows" => "runarrows",
+            "movearrows" => "runarrows",
+            "runningarrows" => "runarrows",
+            "npcarrows" => "runarrows",
+            "stealthfov" => "fov",
+            "fovcones" => "fov",
+            "fovcone" => "fov",
+            "fovmode" => "fov",
+            "vision" => "fov",
+            "visioncones" => "fov",
+            "sight" => "fov",
+            "sightcones" => "fov",
+            "fovshape" => "fovstyle",
+            "visionstyle" => "fovstyle",
+            "conestyle" => "fovstyle",
             "bars" => "squadbars",
             "squadstats" => "squadbars",
             "meters" => "squadbars",

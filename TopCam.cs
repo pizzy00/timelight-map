@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.8.0";
+        public const string Version = "1.9.0";
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -882,7 +882,9 @@ namespace TimeLightMap
         /// (a = both ends; b.y width, b.w casing / the dots' phase); 6 triangle (a = tip, unit direction; b.y length, b.w half
         /// width). b = kind, size, palette slot, parameter.
         /// 7 filled triangle, 8 the same fading away from its first corner (to 0.35 of its strength at the far side): the
-        /// corners are a.xy, a.zw and (b.y, b.w), no casing (the view cone's fan). The palette has 32 slots.
+        /// corners are a.xy, a.zw and (b.y, b.w), no casing (the view cone's fan).
+        /// 9 analytic circular FOV sector (a = apex, unit direction; b.y radius px, b.w cos(halfAngle)), soft radial fill
+        /// with a crisp edge and arc rim. The palette has 32 slots.
         /// uLook.x: a round map (outside the circle the map is see-through; the pipeline blends), uLook.y: a frame (a dark
         /// outer line and a light inner one along the edge, square or round).</summary>
         public const string FullFragment = """
@@ -988,7 +990,7 @@ namespace TimeLightMap
                         fill = 1.0 - smoothstep(-0.5, 0.5, d);
                         dark = 1.0 - smoothstep(0.7, 1.7, d);
                     }
-                    else
+                    else if (kind <= 8)
                     {
                         vec2 v0 = a.xy;
                         vec2 v1 = a.zw;
@@ -1008,6 +1010,29 @@ namespace TimeLightMap
                         float d2 = s * (e2.x * (p.y - v2.y) - e2.y * (p.x - v2.x)) / max(length(e2), 1e-4);
                         fill = 1.0 - smoothstep(-0.5, 0.5, -min(min(d0, d1), d2));
                         if (kind == 8) fill *= mix(0.35, 1.0, clamp(d1 * l1 / abs(area), 0.0, 1.0));
+                    }
+                    else
+                    {
+                        vec2 q = p - a.xy;
+                        float r = b.y;
+                        if (abs(q.x) > r + 2.5 || abs(q.y) > r + 2.5) continue;
+                        float dist = length(q);
+                        if (dist > r + 1.5) continue;
+                        vec2 dir = a.zw;
+                        float ca = clamp(b.w, 0.05, 0.999);
+                        float sa = sqrt(max(0.0, 1.0 - ca * ca));
+                        float along = dot(q, dir);
+                        float side = abs(-q.x * dir.y + q.y * dir.x);
+                        float dArc = dist - r;
+                        vec2 qRot = vec2(side, along);
+                        vec2 ray = vec2(sa, ca);
+                        float proj = clamp(dot(qRot, ray), 0.0, r);
+                        float dRay = length(qRot - ray * proj);
+                        float d = (qRot.x * ca - qRot.y * sa) > 0.0 ? dRay : max(dArc, -dRay);
+                        float inside = 1.0 - smoothstep(-0.6, 0.6, d);
+                        float radial = mix(1.0, 0.22, clamp(dist / max(r, 1.0), 0.0, 1.0));
+                        float rim = (1.0 - smoothstep(0.0, 1.3, abs(d))) * smoothstep(2.5, 6.0, dist);
+                        fill = clamp(inside * radial * 0.68 + rim * 0.95, 0.0, 1.0);
                     }
                     vec4 pal = uPal[int(b.z + 0.5)];
                     c = mix(c, vec3(0.03, 0.03, 0.035), dark * 0.85 * pal.a);
@@ -1151,7 +1176,7 @@ namespace TimeLightMap
 
         public static readonly string Usage =
             "usage: topcam [on|off|toggle | " + MapPrefs.Words + " | big [on|off] | shape square|round | frame on|off | combatglow on|off"
-            + " | quality low|medium|high | marks on|off | layer [<" + MapLayers.WordList + "|all> on|off ...] | hostiles on|off | foelabels auto|on|off | traders on|off | places on|off | squadbars on|off | clock on|off | cats on|off | speed on|off | waypoints <x> <z> [...] [--name <text>] | waypoints clear"
+            + " | quality low|medium|high | marks on|off | layer [<" + MapLayers.WordList + "|all> on|off ...] | hostiles on|off | foelabels auto|on|off | traders on|off | places on|off | runarrows on|off | fov stealth|on|off | fovstyle cone|arrow|both | squadbars on|off | clock on|off | cats on|off | speed on|off | waypoints <x> <z> [...] [--name <text>] | waypoints clear"
             + " | cone [on|off] [reach <0.5..8>] [fill <0..1>] | pitch <35..90> [--over <s>] | yaw <deg> [--over <s>] | alpha <0..1> [--over <s>]"
             + " | textscale <0.5..3> | hidewithui on|off | keys on|off | bind <" + string.Join("|", MapPrefs.KeyActions) + "> <key>|off"
             + " | save [file] | reset | view <cx> <cz> <span> | view follow [span] | rect <x> <y> <w> <h> | ease <s> | fps <n> | movefps <n>"
@@ -1507,6 +1532,9 @@ namespace TimeLightMap
             v["places"] = L(MapLayers.Towns);
             v["cone"] = L(MapLayers.Cone);
             v["arrows"] = L(MapLayers.Arrows);
+            v["runarrows"] = MapPrefs.OnOffWord(Marks.RunArrows);
+            v["fov"] = MapPrefs.FovWord(Marks.Fov);
+            v["fovstyle"] = MapPrefs.FovStyleWord(Marks.FovLook);
             v["routes"] = L(MapLayers.Route);
             v["hurt"] = L(MapLayers.Hurt);
             v["scale"] = L(MapLayers.Scale);

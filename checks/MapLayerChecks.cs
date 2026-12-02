@@ -397,6 +397,11 @@ static class MapLayerChecks
         Check(CaptionText.FoeLabel("Dust Bandit", "Dust Bandits", 6) == "Dust Bandits x6"
               && CaptionText.FoeLabel("Beak Thing", "Gutters", 3) == "Beak Thing x3"
               && CaptionText.FoeLabel("Beak Thing", "Gutters", 1) == "Beak Thing"
+              && CaptionText.FoeLabel("Bonedog", "Wolves", 5) == "Bonedog x5"
+              && CaptionText.FoeLabel("Bonedog", "Wolves", 1) == "Bonedog"
+              && CaptionText.FoeLabel("Wild Bull", "Herbivore", 3) == "Wild Bull x3"
+              && CaptionText.FoeLabel("Swamp Turtle", "Swamp Creatures", 1) == "Swamp Turtle"
+              && CaptionText.FoeLabel("Straggler", "No Faction", 1) == "Straggler"
               && CaptionText.FoeLabel("Dust Boss", "Dust Bandits", 1) == "Dust Boss (Dust Bandits)"
               && CaptionText.FoeLabel("Dust Bandit", "Dust Bandits", 1) == "Dust Bandit"
               && CaptionText.FoeLabel("Fogman", "Fogmen", 1) == "Fogman"
@@ -412,10 +417,11 @@ static class MapLayerChecks
         fc.Add(260, 260, 19, "Hungry Bandits", "Hungry Bandit", false);
         fc.Add(270, 265, 19, "Hungry Bandits", "Hungry Bandit", false);
         fc.Add(40, 200, 7, "Gutters", "Beak Thing", true);
-        fc.Add(50, 205, 7, "Gutters", "Bonedog", true);
+        fc.Add(50, 205, 8, "Wolves", "Bonedog", true);
+        fc.Add(55, 208, 8, "Wolves", "Bonedog", true);
         fc.Build(FoeLabelMode.Auto);
         Check(fc.ClusterCount == 3 && fc.Label[0] == "Dust Bandits x3" && fc.Fighting[0]
-              && fc.Label[1] == "Beak Thing" && fc.Label[2] == "Bonedog",
+              && fc.Label[1] == "Beak Thing" && fc.Label[2] == "Bonedog x2",
             "foe clusters (auto): labels attacking groups, omits passive bandits, keeps wildlife species separate");
 
         fc.Clear();

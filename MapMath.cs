@@ -1237,16 +1237,21 @@ namespace TimeLightMap
             || s.IndexOf("nomad", StringComparison.OrdinalIgnoreCase) >= 0
             || s.IndexOf("vendor", StringComparison.OrdinalIgnoreCase) >= 0;
 
-        /// <summary>Whether a faction name is a generic wildlife / empty bucket where the unit's own type (e.g. "Beak Thing")
-        /// is far more informative than the faction name (e.g. "Gutters").</summary>
+        /// <summary>Whether a faction name is a generic wildlife / empty bucket where the unit's own type (e.g. "Beak Thing", "Bonedog")
+        /// is far more informative than the faction name (e.g. "Gutters", "Wolves").</summary>
         public static bool IsGenericFoeFaction(string factionName)
         {
             if (string.IsNullOrWhiteSpace(factionName)) return true;
             switch (factionName.Trim().ToLowerInvariant())
             {
                 case "none":
+                case "no faction":
                 case "neutral":
                 case "gutters":
+                case "wolves":
+                case "herbivore":
+                case "herbivores":
+                case "swamp creatures":
                 case "wildlife":
                 case "animals":
                 case "creatures":
@@ -1753,6 +1758,84 @@ namespace TimeLightMap
             else _phase = 0;
 
             return Level;
+        }
+    }
+
+    /// <summary>When unit field-of-view (FOV) indicators appear on the map: stealth (while any squad member is sneaking),
+    /// on (always), or off.</summary>
+    internal enum FovMode { Off, Stealth, On }
+
+    /// <summary>How each unit's FOV indicator is drawn: cone (translucent wedge), arrow (directional facing pointer),
+    /// or both (wedge plus facing pointer).</summary>
+    internal enum FovStyle { Cone, Arrow, Both }
+
+    /// <summary>Visual allegiance category for a unit's FOV indicator.</summary>
+    internal enum FovSide { Friendly, Neutral, Hostile, Alert }
+
+    /// <summary>Pure geometry and classification for character FOV cones and facing arrows on the 3D minimap.</summary>
+    internal static class UnitFov
+    {
+        public const double DefaultHalfAngleDeg = 45.0;
+        public const double DefaultRangeUnits = 220.0;      // 22 metres in Kenshi world units (10 = 1 m)
+        public const double MaxMapSpanUnits = 6000.0;       // hide compact unit cones on very wide world views (> 600 m)
+        public const double MinPx = 18.0, MaxPx = 88.0;     // readable pixel radius clamp
+        public const int MaxCones = 32;
+        public static readonly float CosHalfAngle = MathF.Cos((float)(DefaultHalfAngleDeg * Math.PI / 180.0));
+
+        /// <summary>Converts a character's MeitouClient/Kenshi facing yaw (radians, 0 = +Z, +PI/2 = +X) to a unit world
+        /// ground direction (dx, dz). False for non-finite yaw.</summary>
+        public static bool YawToWorldDir(double yawRadians, out double dx, out double dz)
+        {
+            if (!double.IsFinite(yawRadians))
+            {
+                (dx, dz) = (0, 1);
+                return false;
+            }
+            dx = Math.Sin(yawRadians);
+            dz = Math.Cos(yawRadians);
+            return true;
+        }
+
+        /// <summary>Projects a character's facing yaw and world sight range into screen-space unit direction (dirX, dirY)
+        /// and clamped pixel radius, respecting map yaw rotation, tilt foreshortening, and flips.</summary>
+        public static bool Project(in MapView v, double yawRadians, double rangeUnits, float rw, float rh,
+            out float dirX, out float dirY, out float radiusPx)
+        {
+            (dirX, dirY, radiusPx) = (0f, -1f, 0f);
+            if (!v.Valid || !(rw > 0f) || !(rh > 0f) || !(rangeUnits > 0.0) || !double.IsFinite(rangeUnits)) return false;
+            if (!YawToWorldDir(yawRadians, out double wx, out double wz)) return false;
+            v.DirToPixel(wx * rangeUnits, wz * rangeUnits, rw, rh, out float px, out float py);
+            float len = MathF.Sqrt(px * px + py * py);
+            if (!(len > 1e-5f) || !float.IsFinite(len)) return false;
+            dirX = px / len;
+            dirY = py / len;
+            radiusPx = Math.Clamp(len, (float)MinPx, (float)MaxPx);
+            return true;
+        }
+
+        /// <summary>Classifies a unit's FOV colour group: alert watchers take priority, then player/allies, hostiles, and
+        /// neutral guards/bystanders.</summary>
+        public static FovSide Classify(bool isPlayer, bool hostile, bool ally, bool alert)
+        {
+            if (alert) return FovSide.Alert;
+            if (isPlayer || ally) return FovSide.Friendly;
+            if (hostile) return FovSide.Hostile;
+            return FovSide.Neutral;
+        }
+
+        /// <summary>Higher score wins when capping to <see cref="MaxCones"/> in crowded towns: alert watchers first,
+        /// then hostiles, then neutral guards near a sneaker, then friendlies, preferring units closest to the anchor.</summary>
+        public static double PriorityScore(FovSide side, double distSqUnits)
+        {
+            double baseWeight = side switch
+            {
+                FovSide.Alert => 4_000_000.0,
+                FovSide.Hostile => 3_000_000.0,
+                FovSide.Neutral => 2_000_000.0,
+                _ => 1_000_000.0,
+            };
+            double dist = double.IsFinite(distSqUnits) && distSqUnits > 0 ? Math.Sqrt(distSqUnits) : 0;
+            return baseWeight - Math.Min(dist, 900_000.0);
         }
     }
 }

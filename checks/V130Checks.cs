@@ -409,5 +409,45 @@ static class V130Checks
         cz.CombatZoom = false;
         for (int i = 0; i < 300; i++) cz.Step(1 / 60.0, true, 0, 0, 40, combatActive: true, combatSpread: 40);
         Check(!cz.CombatZoomActive && Math.Abs(cz.Span - 3100) < 5, "combat zoom off keeps normal zoom during combat");
+
+        // unit FOV geometry, projection across yaw/pitch/flip, classification, and priority ordering
+        Check(UnitFov.YawToWorldDir(0, out double wx, out double wz) && Math.Abs(wx) < 1e-9 && Math.Abs(wz - 1) < 1e-9, "yaw 0 faces +Z (south)");
+        Check(UnitFov.YawToWorldDir(Math.PI * 0.5, out wx, out wz) && Math.Abs(wx - 1) < 1e-9 && Math.Abs(wz) < 1e-9, "yaw +PI/2 faces +X (east)");
+        Check(UnitFov.YawToWorldDir(Math.PI, out wx, out wz) && Math.Abs(wx) < 1e-9 && Math.Abs(wz + 1) < 1e-9, "yaw PI faces -Z (north)");
+        Check(!UnitFov.YawToWorldDir(double.NaN, out _, out _), "NaN yaw rejected");
+
+        var mv = new MapView { Cx = 0, Cy = 0, Cz = 0, Span = 1000, SpanZ = 1000, Valid = true };
+        mv.Angles(0, 90);
+        // yaw 0 faces +Z -> screen down (+Y); range 220 on 400px / 1000 units = 88px (clamped to MaxPx)
+        Check(UnitFov.Project(mv, 0, UnitFov.DefaultRangeUnits, 400, 400, out float dx, out float dy, out float rad)
+              && Math.Abs(dx) < 1e-4f && Math.Abs(dy - 1f) < 1e-4f && Math.Abs(rad - 88f) < 0.5f,
+              "unit FOV project north-up yaw 0 -> screen down, 88 px");
+        // yaw PI faces -Z -> screen up (-Y)
+        Check(UnitFov.Project(mv, Math.PI, UnitFov.DefaultRangeUnits, 400, 400, out dx, out dy, out rad)
+              && Math.Abs(dx) < 1e-4f && Math.Abs(dy + 1f) < 1e-4f,
+              "unit FOV project yaw PI -> screen up");
+        // rotated map (yaw 90: east +X is screen up) -> character facing east (PI/2) points screen up (-Y)
+        mv.Angles(90, 90);
+        Check(UnitFov.Project(mv, Math.PI * 0.5, UnitFov.DefaultRangeUnits, 400, 400, out dx, out dy, out rad)
+              && Math.Abs(dx) < 1e-4f && Math.Abs(dy + 1f) < 1e-4f,
+              "unit FOV project respects rotated map yaw 90");
+        // zoomed out (Span 4000 -> 220 / 4000 * 400 = 22 px, above MinPx=18; Span 5500 -> 16 -> clamped to MinPx=18)
+        mv.Angles(0, 90);
+        mv.Span = mv.SpanZ = 5500;
+        Check(UnitFov.Project(mv, 0, UnitFov.DefaultRangeUnits, 400, 400, out _, out _, out rad) && Math.Abs(rad - (float)UnitFov.MinPx) < 0.1f,
+              "unit FOV clamps radius to MinPx when zoomed out");
+        // classification and priority ordering
+        Check(UnitFov.Classify(false, true, false, true) == FovSide.Alert
+              && UnitFov.Classify(false, false, false, true) == FovSide.Alert
+              && UnitFov.Classify(true, false, false, false) == FovSide.Friendly
+              && UnitFov.Classify(false, false, true, false) == FovSide.Friendly
+              && UnitFov.Classify(false, true, false, false) == FovSide.Hostile
+              && UnitFov.Classify(false, false, false, false) == FovSide.Neutral,
+              "unit FOV side classification");
+        Check(UnitFov.PriorityScore(FovSide.Alert, 50000) > UnitFov.PriorityScore(FovSide.Hostile, 10)
+              && UnitFov.PriorityScore(FovSide.Hostile, 50000) > UnitFov.PriorityScore(FovSide.Neutral, 10)
+              && UnitFov.PriorityScore(FovSide.Neutral, 50000) > UnitFov.PriorityScore(FovSide.Friendly, 10)
+              && UnitFov.PriorityScore(FovSide.Hostile, 100) > UnitFov.PriorityScore(FovSide.Hostile, 10000),
+              "unit FOV priority: alert > hostile > neutral > friendly, closer wins ties");
     }
 }

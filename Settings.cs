@@ -28,6 +28,8 @@ namespace TimeLightMap
         public static readonly string[] FollowOptions = { "squad", "selected", "camera", "off" };
         public static readonly string[] QualityOptions = { "low", "medium", "high" };
         public static readonly string[] FoeLabelOptions = { "auto", "on", "off" };
+        public static readonly string[] FovOptions = { "stealth", "on", "off" };
+        public static readonly string[] FovStyleOptions = { "cone", "arrow", "both" };
         // keys no default game binding uses (and Shift / Ctrl ones of them); "custom": the config file's own key
         public static readonly string[] KeyOptions =
         {
@@ -106,6 +108,17 @@ namespace TimeLightMap
         [Setting("Walk arrows", Hint = "Small arrows on your people while they walk")]
         public bool Arrows { get; set; } = true;
 
+        [Setting("Running arrows", Hint = "Directional arrows showing where running enemies and nearby moving allies / NPCs are heading")]
+        public bool RunArrows { get; set; } = true;
+
+        [Setting("Stealth FOV", Hint = "stealth: show enemy, guard and friendly FOV cones while sneaking; on: always; off: hidden",
+            Options = new[] { "stealth", "on", "off" })]
+        public string Fov { get; set; } = "stealth";
+
+        [Setting("FOV style", Hint = "cone: translucent sight wedge; arrow: directional facing pointer; both: cone and pointer",
+            Options = new[] { "cone", "arrow", "both" })]
+        public string FovStyle { get; set; } = "cone";
+
         [Setting("Routes", Hint = "Where your selected people are walking to")]
         public bool Routes { get; set; } = true;
 
@@ -156,7 +169,7 @@ namespace TimeLightMap
         {
             ("Map", "map"), ("Corner", "corner"), ("Size", "size"), ("Shape", "shape"), ("Frame", "frame"), ("CombatGlow", "combatglow"), ("Follow", "follow"),
             ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("CombatZoom", "combatzoom"), ("CombatMinZoom", "combatminzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
-            ("Hostiles", "hostiles"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("Routes", "routes"), ("Hurt", "hurt"),
+            ("Hostiles", "hostiles"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("RunArrows", "runarrows"), ("Fov", "fov"), ("FovStyle", "fovstyle"), ("Routes", "routes"), ("Hurt", "hurt"),
             ("ScaleBar", "scale"), ("North", "north"), ("SquadBars", "squadbars"), ("Clock", "clock"), ("Cats", "cats"), ("Speed", "speed"),
             ("TextScale", "textscale"), ("HideWithUi", "hidewithui"), ("Keys", "keys"),
             ("KeyToggle", "key_toggle"), ("KeyBig", "key_big"), ("KeyZoomIn", "key_zoomin"), ("KeyZoomOut", "key_zoomout"),
@@ -218,6 +231,9 @@ namespace TimeLightMap
                 case "places": Places = Switch(text, true); break;
                 case "cone": Cone = Switch(text, true); break;
                 case "arrows": Arrows = Switch(text, true); break;
+                case "runarrows": RunArrows = Switch(text, true); break;
+                case "fov": Fov = MapPrefs.Fov(text, out var fm) ? MapPrefs.FovWord(fm) : "stealth"; break;
+                case "fovstyle": FovStyle = MapPrefs.FovStyleParse(text, out var fs) ? MapPrefs.FovStyleWord(fs) : "cone"; break;
                 case "routes": Routes = Switch(text, true); break;
                 case "hurt": Hurt = Switch(text, true); break;
                 case "scale": ScaleBar = Switch(text, true); break;
@@ -262,6 +278,9 @@ namespace TimeLightMap
             "places" => MapPrefs.OnOffWord(Places),
             "cone" => MapPrefs.OnOffWord(Cone),
             "arrows" => MapPrefs.OnOffWord(Arrows),
+            "runarrows" => MapPrefs.OnOffWord(RunArrows),
+            "fov" => Fov,
+            "fovstyle" => FovStyle,
             "routes" => MapPrefs.OnOffWord(Routes),
             "hurt" => MapPrefs.OnOffWord(Hurt),
             "scale" => MapPrefs.OnOffWord(ScaleBar),
