@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.9.0";
+        public const string Version = "1.10.0";
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -1633,6 +1633,7 @@ namespace TimeLightMap
                   .Append(",\"combatZoom\":").Append(Target.CombatZoom ? "true" : "false")
                   .Append(",\"combatMinSpan\":").Append(MapMath.Num(Target.CombatMinSpan))
                   .Append(",\"combatZoomActive\":").Append(Target.CombatZoomActive ? "true" : "false")
+                  .Append(",\"barrierActive\":").Append(Target.BarrierActive ? "true" : "false")
                   .Append(",\"spread\":").Append(MapMath.Num(Pack.Spread))
                   .Append(",\"factor\":").Append(MapMath.Num(Target.SpanFactor, "0.##"))
                   .Append(",\"cx\":").Append(MapMath.Num(Target.AimCx)).Append(",\"cz\":").Append(MapMath.Num(Target.AimCz))

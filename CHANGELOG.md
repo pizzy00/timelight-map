@@ -2,6 +2,26 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.10.0 (2026-12-07)
+
+Built against MeitouClient 0.26.2; accepts 0.24.x through 0.26.x (`>=0.24.0 <0.27.0`, verified against 0.24.0, 0.25.0, and 0.26.2).
+
+### Improved
+
+- **Control Barrier Function (CBF) framing filter (`ViewTarget`).** While auto-zoom or combat close-up zoom is zooming
+  in, an analytical 1D CBF-QP velocity filter smoothly brakes inward zoom whenever the map centre is still panning far
+  behind a sprinting squad or shifting fight, preventing the minimap from zooming tightly onto empty terrain before
+  catching up, then releases smoothly once the squad is centred. Reported in `topcam status` under
+  `target.barrierActive`.
+- **Dual-trajectory committed-vs-free zoom drift feedback (`ViewTarget`).** Replaces raw single-frame zoom step jumps
+  across auto-zoom, combat zoom, and external zoom commands with smooth exponential drift feedback between the
+  committed zoom trajectory and the fresh free target, eliminating zoom chatter and boundary jerks while keeping
+  intentional manual zooms and Big Map (`Shift+N`) snappy.
+- **C1 monotone cubic Hermite angle glides (`AngleEase`).** Timed `topcam yaw --over` and `topcam pitch --over` glides
+  and timed-to-spring handoffs now use Fritsch-Carlson monotone cubic Hermite interpolation, preserving live angular
+  velocity across same-direction mid-glide retargets with zero stop-and-go hitch while remaining identical to
+  smoothstep from rest and strictly monotonic on reversals.
+
 ## 1.9.0 (2026-12-02)
 
 Built against MeitouClient 0.25.0; accepts 0.24.x and 0.25.x (`>=0.24.0 <0.26.0`, verified against 0.24.0 and 0.25.0).

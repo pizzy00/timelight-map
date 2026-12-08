@@ -284,6 +284,50 @@ namespace TimeLightMap
         public static string MeterTextColour(float pct) =>
             pct >= 70f ? "0.54 0.92 0.58" : pct >= 35f ? "0.96 0.78 0.34" : "0.98 0.40 0.34";
 
+        /// <summary>Monotone C1 cubic Hermite basis evaluation on t in [0, 1] over duration <paramref name="duration"/>.
+        /// Reduces identically to smoothstep when both endpoint slopes are zero.</summary>
+        public static void CubicHermite(double p0, double v0, double p1, double v1, double t, double duration, out double value, out double velocity)
+        {
+            t = Math.Clamp(t, 0, 1);
+            double d = duration > 1e-9 ? duration : 1.0;
+            double m0 = v0 * d, m1 = v1 * d;
+            double t2 = t * t, t3 = t2 * t;
+            double h00 = 2 * t3 - 3 * t2 + 1;
+            double h10 = t3 - 2 * t2 + t;
+            double h01 = -2 * t3 + 3 * t2;
+            double h11 = t3 - t2;
+            value = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1;
+            double dh00 = 6 * t2 - 6 * t;
+            double dh10 = 3 * t2 - 4 * t + 1;
+            double dh01 = -6 * t2 + 6 * t;
+            double dh11 = 3 * t2 - 2 * t;
+            velocity = (dh00 * p0 + dh10 * m0 + dh01 * p1 + dh11 * m1) / d;
+        }
+
+        /// <summary>Analytical 1D Control Barrier Function (CBF-QP) velocity projection: finds the closest velocity to
+        /// <paramref name="desiredVel"/> satisfying dh_lo/dt + alpha*h_lo >= 0 and dh_hi/dt + alpha*h_hi >= 0 for the safe
+        /// interval [<paramref name="lo"/>, <paramref name="hi"/>], smoothly braking approach to bounds with no hard-clamp pop.</summary>
+        public static double BarrierVelocity(double state, double desiredVel, double lo, double hi, double alpha)
+        {
+            if (!double.IsFinite(state) || !double.IsFinite(desiredVel)) return 0;
+            if (!(alpha > 0) || !double.IsFinite(alpha)) return desiredVel;
+            if (lo > hi) (lo, hi) = (hi, lo);
+            double minVel = -alpha * (state - lo);
+            double maxVel = alpha * (hi - state);
+            if (minVel > maxVel) return 0.5 * (minVel + maxVel);
+            return Math.Clamp(desiredVel, minVel, maxVel);
+        }
+
+        /// <summary>Dual-trajectory committed-vs-free drift feedback: smoothly pulls a committed reference state toward a
+        /// fresh free target without step-jump impulses across asynchronous or oscillating planner updates.</summary>
+        public static double DriftBlend(double committed, double freeTarget, double gain, double dt)
+        {
+            if (!double.IsFinite(freeTarget)) return committed;
+            if (!double.IsFinite(committed) || !(gain > 0) || !(dt > 0)) return freeTarget;
+            double blend = 1.0 - Math.Exp(-gain * dt);
+            return committed + (freeTarget - committed) * blend;
+        }
+
         public static string JsonText(string s)
         {
             if (s == null) return "null";
@@ -301,17 +345,19 @@ namespace TimeLightMap
     }
 
     /// <summary>
-    /// One of the view's angles (degrees) on its way to a new value: over a given time (smoothstep: it starts and ends
-    /// gently), or by the view's own spring when no time is given, or at once. A yaw goes the short way round (never more
-    /// than half a turn). At the end the value is exactly the target as it was asked. Stepped once a frame on the render
-    /// hook; set by commands on the same thread.
+    /// One of the view's angles (degrees) on its way to a new value: over a given time (C1 monotone cubic Hermite:
+    /// identical to smoothstep from rest, and preserves live angular velocity across same-direction mid-glide retargets),
+    /// or by the view's own spring when no time is given, or at once. A yaw goes the short way round (never more than half
+    /// a turn). At the end the value is exactly the target as it was asked. Stepped once a frame on the render hook; set by
+    /// commands on the same thread.
     /// </summary>
     internal sealed class AngleEase
     {
         public double Value, Target;
+        public double Velocity { get; private set; }
         public bool Moving;
         readonly bool _wraps;
-        double _goal, _from, _time, _over;      // _goal: the target on the line the value travels (a yaw's may lie beyond 0 or 360)
+        double _goal, _from, _fromVel, _time, _over;      // _goal: the target on the line the value travels (a yaw's may lie beyond 0 or 360)
         bool _timed;
         Spring _spring;
 
@@ -335,10 +381,27 @@ namespace TimeLightMap
                 return;
             }
             _goal = Value + delta;
-            if (over > 0) (_timed, _from, _time, _over) = (true, Value, 0, over);
+            if (over > 0)
+            {
+                // Fritsch-Carlson monotone Hermite tangent: keep live velocity when retargeting in the same direction
+                // (clamped to prevent overshoot), and start smoothly from rest when idle or reversing.
+                double v0 = 0;
+                if (Moving && Velocity * delta > 0)
+                {
+                    double maxV = 2.5 * Math.Abs(delta) / over;
+                    v0 = Math.Clamp(Velocity, -maxV, maxV);
+                }
+                (_timed, _from, _fromVel, _time, _over) = (true, Value, v0, 0, over);
+            }
             else
             {
-                if (!Moving || _timed) _spring.Reset(Value);      // from rest; a spring already under way keeps its speed
+                if (!Moving) _spring.Reset(Value);
+                else if (_timed)
+                {
+                    // Carry live Hermite velocity into the spring when aligned so timed -> spring handoffs are C1 smooth.
+                    _spring.Value = Value;
+                    _spring.Velocity = Velocity * delta > 0 ? Velocity : 0;
+                }
                 _timed = false;
             }
             Moving = true;
@@ -352,12 +415,18 @@ namespace TimeLightMap
                 _time += dt;
                 double t = _time / _over;
                 if (t >= 1) Finish();
-                else Value = _from + (_goal - _from) * (t * t * (3 - 2 * t));
+                else
+                {
+                    MapMath.CubicHermite(_from, _fromVel, _goal, 0, t, _over, out double val, out double vel);
+                    Value = val;
+                    Velocity = vel;
+                }
             }
             else
             {
                 _spring.Step(_goal, tau, dt);
                 Value = _spring.Value;
+                Velocity = _spring.Velocity;
                 if (!(tau > 1e-4) || (Math.Abs(Value - _goal) < 0.002 && Math.Abs(_spring.Velocity) < 0.01)) Finish();
             }
         }
@@ -365,6 +434,8 @@ namespace TimeLightMap
         void Finish()
         {
             Value = _goal = Target;
+            Velocity = 0;
+            _fromVel = 0;
             _spring.Reset(Target);
             Moving = _timed = false;
         }
@@ -400,6 +471,8 @@ namespace TimeLightMap
         bool _havePoint;
         double _pointX, _pointZ;
         double _autoSpan, _combatSpan, _combatHold;
+        double _commitLogSpan;
+        bool _commitReady;
 
         public double Cx => _cx.Value;
         public double Cz => _cz.Value;
@@ -408,6 +481,7 @@ namespace TimeLightMap
         public double AimCx, AimCz, AimSpan;      // where it is heading
         public bool AtRest = true;
         public bool CombatZoomActive { get; private set; }
+        public bool BarrierActive { get; private set; }
         public bool Started => _started;
         /// <summary>Begun cold (no Start) with nobody to follow yet: the first point that comes is a cut, not a sweep from
         /// the origin.</summary>
@@ -418,18 +492,22 @@ namespace TimeLightMap
         {
             _cx.Reset(cx);
             _cz.Reset(cz);
-            _logSpan.Reset(Math.Log(Math.Clamp(span, MinSpan, MaxSpan)));
+            double ls = Math.Log(Math.Clamp(span, MinSpan, MaxSpan));
+            _logSpan.Reset(ls);
+            _commitLogSpan = ls;
+            _commitReady = true;
             _height.Reset(height);
             _started = _heightStarted = true;
+            BarrierActive = false;
             AtRest = false;
         }
 
         public void Stop()
         {
             Mode = TargetMode.None;
-            _started = _heightStarted = _havePoint = false;
-            _autoSpan = _combatSpan = _combatHold = 0;
-            CombatZoomActive = false;
+            _started = _heightStarted = _havePoint = _commitReady = false;
+            _autoSpan = _combatSpan = _combatHold = _commitLogSpan = 0;
+            CombatZoomActive = BarrierActive = false;
             AtRest = true;
             WaitingForPoint = false;
         }
@@ -501,23 +579,73 @@ namespace TimeLightMap
             {
                 _cx.Reset(aimX);
                 _cz.Reset(aimZ);
-                if (cold) _logSpan.Reset(logAim);
+                if (cold)
+                {
+                    _logSpan.Reset(logAim);
+                    _commitLogSpan = logAim;
+                    _commitReady = true;
+                }
                 _heightStarted = false;
             }
             dt = stepDt;
             _cx.Step(aimX, Ease, dt);
             _cz.Step(aimZ, Ease, dt);
-            _logSpan.Step(logAim, (autoActive || combatZoomNow) ? Math.Max(Ease, 0.9) : Ease, dt);
+
+            // Dual-trajectory committed-vs-free drift feedback: absorbs step jumps across auto-zoom, combat-zoom, and
+            // asynchronous zoom updates without jerking the spring velocity, while keeping intentional zooms snappy.
+            if (!_commitReady)
+            {
+                _commitLogSpan = logAim;
+                _commitReady = true;
+            }
+            else if (dt > 0)
+            {
+                double driftGain = (autoActive || combatZoomNow) ? 4.5 : 12.0;
+                _commitLogSpan = MapMath.DriftBlend(_commitLogSpan, logAim, driftGain, dt);
+            }
+
+            double spanTau = (autoActive || combatZoomNow) ? Math.Max(Ease, 0.9) : Ease;
+            double prevLog = _logSpan.Value;
+            _logSpan.Step(_commitLogSpan, spanTau, dt);
+
+            // Control Barrier Function (CBF-QP) framing filter: while zooming in automatically (autozoom or combatzoom),
+            // smoothly brake inward zoom if the map centre is still panning far behind the followed squad so the camera
+            // never zooms tightly onto empty ground before catching up.
+            BarrierActive = false;
+            if (dt > 0 && (autoActive || combatZoomNow))
+            {
+                double panDx = aimX - _cx.Value, panDz = aimZ - _cz.Value;
+                double panLag = Math.Sqrt(panDx * panDx + panDz * panDz);
+                double hi = Math.Clamp(FollowSpan, MinSpan, MaxSpan);
+                double safeSpan = Math.Clamp(panLag * 2.4 + 200.0, MinSpan, hi);
+                double logLo = Math.Log(safeSpan);
+                double logHi = Math.Log(MaxSpan);
+                double desVel = (_logSpan.Value - prevLog) / dt;
+                if (panLag > 50.0 && (desVel < 0 || prevLog < logLo))
+                {
+                    double alpha = 2.5 / Math.Max(spanTau, 0.2);
+                    double safeVel = MapMath.BarrierVelocity(prevLog, desVel, logLo, logHi, alpha);
+                    if (safeVel > desVel + 1e-6)
+                    {
+                        _logSpan.Value = Math.Clamp(prevLog + safeVel * dt, Math.Log(MinSpan), logHi);
+                        _logSpan.Velocity = safeVel;
+                        BarrierActive = true;
+                    }
+                }
+            }
 
             // at rest: within a fiftieth of a pixel (of a 1000 pixel picture) and all but still
             double eps = Span * 2e-5;
-            AtRest = Math.Abs(_cx.Value - aimX) < eps && Math.Abs(_cz.Value - aimZ) < eps && Math.Abs(_logSpan.Value - logAim) < 2e-5
+            AtRest = !BarrierActive
+                     && Math.Abs(_cx.Value - aimX) < eps && Math.Abs(_cz.Value - aimZ) < eps
+                     && Math.Abs(_logSpan.Value - logAim) < 2e-5 && Math.Abs(_commitLogSpan - logAim) < 2e-5
                      && Math.Abs(_cx.Velocity) < eps * 4 && Math.Abs(_cz.Velocity) < eps * 4 && Math.Abs(_logSpan.Velocity) < 8e-5;
             if (AtRest)
             {
                 _cx.Reset(aimX);
                 _cz.Reset(aimZ);
                 _logSpan.Reset(logAim);
+                _commitLogSpan = logAim;
             }
         }
 

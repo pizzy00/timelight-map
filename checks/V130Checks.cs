@@ -449,5 +449,79 @@ static class V130Checks
               && UnitFov.PriorityScore(FovSide.Neutral, 50000) > UnitFov.PriorityScore(FovSide.Friendly, 10)
               && UnitFov.PriorityScore(FovSide.Hostile, 100) > UnitFov.PriorityScore(FovSide.Hostile, 10000),
               "unit FOV priority: alert > hostile > neutral > friendly, closer wins ties");
+
+        // C1 monotone cubic Hermite (AngleEase): reduces to smoothstep from rest, preserves live velocity on same-direction retarget & timed->spring handoff
+        MapMath.CubicHermite(10, 0, 50, 0, 0.35, 2.0, out double hv, out double hvel);
+        double ss = 10 + 40 * (0.35 * 0.35 * (3 - 2 * 0.35));
+        Check(Math.Abs(hv - ss) < 1e-12 && hvel > 0, "cubic Hermite from rest equals exact smoothstep");
+
+        var he = new AngleEase(0, true);
+        he.Set(60, 4.0);
+        for (int i = 0; i < 120; i++) he.Step(1 / 60.0, 0.5); // 2 s in, peak velocity = 60 * 1.5 / 4 = 22.5 deg/s
+        double vBefore = he.Velocity;
+        he.Set(120, 3.0); // same-direction retarget mid-glide
+        he.Step(1 / 60.0, 0.5);
+        double vAfter = he.Velocity;
+        Check(vBefore > 20 && Math.Abs(vAfter - vBefore) < 1.0,
+              "AngleEase Hermite preserves C1 velocity on same-direction retarget (" + vBefore.ToString("0.0") + " -> " + vAfter.ToString("0.0") + " deg/s)");
+        bool heMono = true;
+        double prevAng = he.Value;
+        for (int i = 0; i < 300 && he.Moving; i++) { he.Step(1 / 60.0, 0.5); heMono &= he.Value >= prevAng - 1e-9; prevAng = he.Value; }
+        Check(heMono && he.Value == 120 && !he.Moving, "AngleEase Hermite retarget stays monotonic and lands on 120");
+
+        var ts = new AngleEase(0, true);
+        ts.Set(60, 4.0);
+        for (int i = 0; i < 120; i++) ts.Step(1 / 60.0, 0.5);
+        double vTimed = ts.Velocity;
+        ts.Set(120, -1); // switch mid-glide from timed to spring
+        ts.Step(1 / 60.0, 0.5);
+        Check(ts.Velocity > vTimed * 0.85, "AngleEase timed -> spring preserves live velocity (" + vTimed.ToString("0.0") + " -> " + ts.Velocity.ToString("0.0") + ")");
+
+        // 1D CBF-QP velocity barrier: exact forward invariance and interior pass-through
+        Check(Math.Abs(MapMath.BarrierVelocity(5.0, -2.0, 0.0, 10.0, 2.0) - (-2.0)) < 1e-12, "CBF barrier passes through safe interior velocity unchanged");
+        var brng = new Random(19);
+        double bState = 5.0;
+        bool bSafe = true;
+        for (int i = 0; i < 5000; i++)
+        {
+            double des = (brng.NextDouble() * 2 - 1) * 50.0;
+            double u = MapMath.BarrierVelocity(bState, des, 1.0, 9.0, 4.0);
+            bState += u * (1 / 60.0);
+            if (bState < 1.0 - 1e-6 || bState > 9.0 + 1e-6) bSafe = false;
+        }
+        Check(bSafe, "CBF-QP barrier keeps state strictly inside [1, 9] over 5000 random velocity impulses");
+
+        // ViewTarget CBF framing barrier: protects framing when squad bolts away while zoomed in tight, then settles back to 450
+        var bf = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 2400, AutoZoom = false, CombatZoom = true, CombatMinSpan = 450, Ease = 0.5 };
+        bf.Start(0, 0, 500, 0);
+        bool engaged = false;
+        double peakSpanWhileLagging = 0;
+        for (int i = 0; i < 90; i++)
+        {
+            bf.Step(1 / 60.0, true, 900, 0, 40, combatActive: true, combatSpread: 40);
+            if (bf.BarrierActive) engaged = true;
+            if (Math.Abs(900 - bf.Cx) > 150) peakSpanWhileLagging = Math.Max(peakSpanWhileLagging, bf.Span);
+        }
+        Check(engaged && peakSpanWhileLagging > 900,
+              "CBF framing barrier engages and widens tight zoom to keep sprinting squad framed (" + peakSpanWhileLagging.ToString("0") + ")");
+        for (int i = 0; i < 600; i++) bf.Step(1 / 60.0, true, 900, 0, 40, combatActive: true, combatSpread: 40);
+        Check(!bf.BarrierActive && Math.Abs(bf.Span - 450) < 3,
+              "CBF framing barrier releases smoothly once centre catches up, settling at 450 (" + bf.Span.ToString("0") + ")");
+
+        // Dual-trajectory drift feedback: smooths rapid combat-spread chatter without jumping
+        Check(Math.Abs(MapMath.DriftBlend(1.0, 1.0, 4.0, 0.016) - 1.0) < 1e-12
+              && Math.Abs(MapMath.DriftBlend(1.0, double.NaN, 4.0, 0.016) - 1.0) < 1e-12, "DriftBlend fixed point and NaN safety");
+        var ch = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 2000, CombatZoom = true, CombatMinSpan = 450, Ease = 0.5 };
+        ch.Start(0, 0, 2000, 0);
+        double maxStep = 0, lastLogS = Math.Log(ch.Span);
+        for (int i = 0; i < 300; i++)
+        {
+            double sp = (i / 15) % 2 == 0 ? 40 : 280; // aggressive 4 Hz spread oscillation
+            ch.Step(1 / 60.0, true, 0, 0, sp, combatActive: true, combatSpread: sp);
+            double ls = Math.Log(ch.Span);
+            maxStep = Math.Max(maxStep, Math.Abs(ls - lastLogS));
+            lastLogS = ls;
+        }
+        Check(maxStep < 0.025, "drift-feedback zoom stays smooth under 4 Hz combat spread oscillation (max log step " + maxStep.ToString("0.0000") + ")");
     }
 }

@@ -8,11 +8,11 @@ Squad HP & Fed bars, Day/Clock, Cats, and Game Speed widgets.
 
 Set it up on the game's settings page (Settings > Mods > TimeLight Map), with hotkeys while you play (N show/hide,
 Shift+N big map, `=` / `-` zoom), in a small config file, or in the game's console (`topcam ...`).
-1.9.0 supports MeitouClient 0.24.x and 0.25.x. New in 1.9.0: stealth enemy, guard, and friendly FOV cones (`fov = stealth | on | off`, on by default while sneaking) with selectable display styles (`fovstyle = cone | arrow | both`), plus running direction arrows on enemies and nearby moving allies/NPCs (`runarrows = on | off`, on by default). Also includes automatic combat close-up zoom (`combatzoom`), the soft light-red combat rim glow (`combatglow`), smart hostile faction/type labels (`foelabels`), optional docked Squad HP & Fed bars (`squadbars`), Day & Clock (`clock`), Cats (`cats`), Game Speed (`speed`), moving trade caravans (`traders`), and the `TimeLightMap.Embedding` API for companion UI mods; see the
+1.10.0 supports MeitouClient 0.24.x, 0.25.x, and 0.26.x. New in 1.10.0: smoother 3D map camera control with a Control Barrier Function (CBF) framing filter that prevents zooming tightly onto empty ground while panning to catch a moving squad, dual-trajectory committed-vs-free drift feedback for seamless zoom transitions, and C1 monotone cubic Hermite yaw/pitch glides that preserve live angular velocity on mid-glide retargets. Also includes stealth FOV cones & facing pointers (`fov`, `fovstyle`), running direction arrows (`runarrows`), automatic combat close-up zoom (`combatzoom`), combat rim glow (`combatglow`), smart hostile labels (`foelabels`), optional docked Squad HP & Fed bars (`squadbars`), Day/Clock/Cats/Speed widgets, moving trade caravans (`traders`), and the `TimeLightMap.Embedding` API; see the
 [CHANGELOG](CHANGELOG.md).
 
 - **Download:** [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839458940), [Nexus Mods](https://www.nexusmods.com/kenshi/mods/2285), or the zip under [Releases](../../releases)
-- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.24.x or 0.25.x (TimeLight Map 1.9.0). On MeitouClient 0.22.x use
+- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.24.x through 0.26.x (TimeLight Map 1.10.0). On MeitouClient 0.22.x use
   [1.4.0](../../releases/tag/v1.4.0), on 0.21.x use [1.3.1](../../releases/tag/v1.3.1), on 0.20.x use
   [1.3.0](../../releases/tag/v1.3.0), on 0.19.x use [1.1.0](../../releases/tag/v1.1.0), on 0.17.x use
   [1.0.0](../../releases/tag/v1.0.0). It does not run on stock Kenshi or RE_Kenshi.
