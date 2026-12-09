@@ -8,7 +8,7 @@
 // warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License (the LICENSE file)
 // for more details.
 //
-// A code mod for MeitouClient 0.24.x. It draws a live 3D view of the world from above in a corner of the game window
+// A code mod for MeitouClient 0.24.x - 0.27.x. It draws a live 3D view of the world from above in a corner of the game window
 // (TopCam.cs), with marks on it (Marks.cs): your people's dots and names, where the selected ones walk, who is badly hurt,
 // hostile characters, discovered towns and places, the main camera's view cone, a scale bar and a north arrow. Options:
 // the game's Settings > Mods page, an optional config file (timelight-map.cfg in the mod's folder), the console command
@@ -62,10 +62,21 @@ namespace TimeLightMap
             var terrainDraw = AccessTools.Method(typeof(Meitou.Game.Rendering.Terrain.TerrainRenderer), "Draw")
                               ?? throw new MissingMethodException("TerrainRenderer", "Draw");
             var hostType = AccessTools.TypeByName("Meitou.Game.GameHost") ?? throw new MissingMemberException("Meitou.Game.GameHost");
-            var drawFrame = AccessTools.Method(hostType, "DrawFrame", new[] { typeof(int), typeof(int) })
-                            ?? throw new MissingMethodException(hostType.FullName, "DrawFrame");
+            var drawFrame = AccessTools.Method(hostType, "DrawFrame", new[] { typeof(int), typeof(int) });
+            if (drawFrame != null)
+            {
+                // MeitouClient 0.24.x - 0.26.x
+                harmony.Patch(terrainDraw, new HarmonyMethod(typeof(TopCam), nameof(TopCam.TerrainDrawPrefix)), null, null, null);
+                harmony.Patch(drawFrame, null, new HarmonyMethod(typeof(TopCam), nameof(TopCam.DrawFramePostfix)), null, null);
+                return;
+            }
+            // MeitouClient 0.27.x+: DrawFrame moved onto WorldFrameRunner
+            var runnerType = AccessTools.TypeByName("Meitou.Game.Host.WorldFrameRunner")
+                             ?? throw new MissingMemberException("Meitou.Game.Host.WorldFrameRunner");
+            var runnerDraw = AccessTools.Method(runnerType, "DrawFrame", new[] { typeof(int), typeof(int) })
+                             ?? throw new MissingMethodException(runnerType.FullName, "DrawFrame");
             harmony.Patch(terrainDraw, new HarmonyMethod(typeof(TopCam), nameof(TopCam.TerrainDrawPrefix)), null, null, null);
-            harmony.Patch(drawFrame, null, new HarmonyMethod(typeof(TopCam), nameof(TopCam.DrawFramePostfix)), null, null);
+            harmony.Patch(runnerDraw, null, new HarmonyMethod(typeof(TopCam), nameof(TopCam.FrameRunnerDrawPostfix)), null, null);
         };
     }
 

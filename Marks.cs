@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using System.Text;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Ui;
@@ -40,6 +41,54 @@ namespace TimeLightMap
         static readonly CharacterSnapshot[] _who = new CharacterSnapshot[Max];
         static readonly double[] _x = new double[Max], _y = new double[Max], _z = new double[Max];
         static readonly bool[] _taken = new bool[Max];
+        static Func<GameHost, CharacterSnapshot, Vector3> _drawnPos;
+        static bool _drawnPosTried;
+
+        /// <summary>Smooth interpolated world position of a character for this frame. Resolves once across both
+        /// MeitouClient 0.24-0.26 (GameHost.DrawnPosition) and 0.27+ (GameHost.Characters.DrawnPosition), falling back
+        /// safely to c.Position if neither exists.</summary>
+        public static Vector3 DrawnPos(GameHost host, CharacterSnapshot c)
+        {
+            if (!_drawnPosTried)
+            {
+                _drawnPosTried = true;
+                try
+                {
+                    const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                    var direct = typeof(GameHost).GetMethod("DrawnPosition", flags, null, new[] { typeof(CharacterSnapshot) }, null);
+                    if (direct != null && direct.ReturnType == typeof(Vector3))
+                    {
+                        _drawnPos = (Func<GameHost, CharacterSnapshot, Vector3>)direct.CreateDelegate(typeof(Func<GameHost, CharacterSnapshot, Vector3>));
+                    }
+                    else
+                    {
+                        var feedField = typeof(GameHost).GetField("Characters", flags);
+                        var feedMethod = feedField?.FieldType.GetMethod("DrawnPosition", flags, null, new[] { typeof(CharacterSnapshot) }, null);
+                        if (feedField != null && feedMethod != null && feedMethod.ReturnType == typeof(Vector3))
+                        {
+                            var delType = typeof(Func<,,>).MakeGenericType(feedField.FieldType, typeof(CharacterSnapshot), typeof(Vector3));
+                            var open = feedMethod.CreateDelegate(delType);
+                            var binder = typeof(Pack).GetMethod(nameof(BindFeed), BindingFlags.Static | BindingFlags.NonPublic)
+                                .MakeGenericMethod(feedField.FieldType);
+                            _drawnPos = (Func<GameHost, CharacterSnapshot, Vector3>)binder.Invoke(null, new object[] { feedField, open });
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    Log.Error("topcam: DrawnPosition resolver fell back to snapshot Position: " + e.Message);
+                }
+            }
+            if (_drawnPos != null && host != null)
+            {
+                try { return _drawnPos(host, c); } catch { }
+            }
+            return c.Position;
+        }
+
+        static Func<GameHost, CharacterSnapshot, Vector3> BindFeed<TFeed>(FieldInfo feedField, Func<TFeed, CharacterSnapshot, Vector3> fn)
+            where TFeed : class =>
+            (host, c) => feedField.GetValue(host) is TFeed feed ? fn(feed, c) : c.Position;
 
         public static long KeyOf(CharacterSnapshot c) => ((long)c.Id.Slot << 32) | (uint)c.Id.Generation;
 
@@ -64,7 +113,7 @@ namespace TimeLightMap
                     var c = all[i];
                     if (c == null || !c.IsPlayer) continue;
                     if (c.Body is { Dead: true }) continue;
-                    var p = host.DrawnPosition(c);
+                    var p = Pack.DrawnPos(host, c);
                     if (!float.IsFinite(p.X) || !float.IsFinite(p.Z)) continue;
                     (_who[n], _x[n], _y[n], _z[n], _taken[n]) = (c, p.X, float.IsFinite(p.Y) ? p.Y : 0, p.Z, false);
                     n++;
@@ -1051,7 +1100,7 @@ namespace TimeLightMap
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, at.Y, at.Z, rw, rh, out float px, out float py);
                         if (!Inside(px, py, rw, rh, -60f)) continue;
-                        at = host.DrawnPosition(c);
+                        at = Pack.DrawnPos(host, c);
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
                         if (!Inside(px, py, rw, rh, 2f)) continue;
@@ -1174,7 +1223,7 @@ namespace TimeLightMap
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, at.Y, at.Z, rw, rh, out float px, out float py);
                         if (!Inside(px, py, rw, rh, -40f)) continue;
-                        at = host.DrawnPosition(c);
+                        at = Pack.DrawnPos(host, c);
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
                         if (!Inside(px, py, rw, rh, -5f)) continue;
@@ -1352,7 +1401,7 @@ namespace TimeLightMap
                         v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
                         if (!Inside(px, py, rw, rh, -60f)) continue;
 
-                        var at = host.DrawnPosition(c);
+                        var at = Pack.DrawnPos(host, c);
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
                         if (!Inside(px, py, rw, rh, -8f)) continue;

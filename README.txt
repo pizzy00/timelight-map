@@ -1,4 +1,4 @@
-TimeLight Map 1.10.0
+TimeLight Map 1.11.0
 ====================
 
 A live 3D map in a corner of the game window, for MeitouClient.
@@ -26,8 +26,8 @@ in a small config file, or in the game's console.
 REQUIREMENTS
 ------------
 
-  - MeitouClient 0.24.x, 0.25.x, or 0.26.x (the open-source engine that runs Kenshi's game files). The mod is built against 0.26.2
-    (verified on 0.24.0, 0.25.0, and 0.26.2). The game refuses to load it on anything older than 0.24.0 or from 0.27.0 on.
+  - MeitouClient 0.24.x through 0.27.x (the open-source engine that runs Kenshi's game files). The mod is built against 0.27.0
+    (verified on 0.24.0, 0.25.0, 0.26.2, and 0.27.0). The game refuses to load it on anything older than 0.24.0 or from 0.28.0 on.
     On MeitouClient 0.22.x use TimeLight Map 1.4.0; on 0.21.x use 1.3.1; on 0.20.x use 1.3.0; on 0.19.x use 1.1.0; on
     0.17.x use 1.0.0.
   - It does NOT run on stock Kenshi or on RE_Kenshi. Those ignore the code; nothing happens there.
@@ -54,7 +54,7 @@ INSTALL
      N shows and hides it, Shift+N makes it big, = and - zoom.
 
   The game's log output then has the line:
-         mod       timelight-map: TimeLight Map 1.10.0 ready: 8 patches, 0 failed; ...
+         mod       timelight-map: TimeLight Map 1.11.0 ready: 8 patches, 0 failed; ...
 
   To remove the mod: untick it, or delete the folder. The mod keeps no data in your saves. The game itself notes
   which code mods a save was made with and tells you once when that list has changed; the save loads either way.
@@ -63,13 +63,13 @@ INSTALL
 THE FILE IS CALLED Meitou.Tests.dll. WHY?
 -----------------------------------------
 
-The map needs parts of the engine that MeitouClient 0.24/0.25 keeps internal (its renderer and its HUD). The engine lets
+The map needs parts of the engine that MeitouClient 0.24 through 0.27 keep internal (its renderer and its HUD). The engine lets
 exactly one assembly name see those parts: "Meitou.Tests", the name of its own test project. So the mod's DLL carries
 that name. It contains no tests and nothing of MeitouClient's; it is this mod's own code, and the source is in
-TimeLightMap-1.10.0-source.zip. What this means for you:
+TimeLightMap-1.11.0-source.zip. What this means for you:
 
-  - The mod is tied to MeitouClient 0.24.x through 0.26.x. Internal parts change without notice; a new MeitouClient release may need
-    a new build of this mod. The mod declares the versions it accepts (">=0.24.0 <0.27.0"); outside them the game
+  - The mod is tied to MeitouClient 0.24.x through 0.27.x. Internal parts change without notice; a new MeitouClient release may need
+    a new build of this mod. The mod declares the versions it accepts (">=0.24.0 <0.28.0"); outside them the game
     leaves it out with a notice instead of crashing. On a later release a part that no longer fits switches itself off
     and says so in the log.
   - If a later MeitouClient closes this door, the mod will need another way in.

@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.10.0";
+        public const string Version = "1.11.0";
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -124,8 +124,8 @@ namespace TimeLightMap
         static WorldLighting _light;
         static WorldRenderOptions _mainOptions;
         static long _lightFrame = -1, _frame;
-        static FieldInfo _adaptedField;
-        static bool _adaptedTried;
+        static FieldInfo _adaptedField, _runnerHostField;
+        static bool _adaptedTried, _runnerHostTried;
         static MapView _drawn;                      // the view of the picture in the target
         static bool _moving, _wasHidden;
         static bool _angleGlide;                    // an angle moved in this frame's step
@@ -154,7 +154,28 @@ namespace TimeLightMap
             _lightFrame = _frame;
         }
 
-        // Harmony postfix on GameHost.DrawFrame(int width, int height).
+        // Harmony postfix on WorldFrameRunner.DrawFrame(int width, int height) (MeitouClient 0.27.x+).
+        public static void FrameRunnerDrawPostfix(object __instance, int width, int height)
+        {
+            if (__instance == null) return;
+            if (!_runnerHostTried)
+            {
+                _runnerHostTried = true;
+                foreach (var f in __instance.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (f.FieldType == typeof(GameHost))
+                    {
+                        _runnerHostField = f;
+                        break;
+                    }
+                }
+                if (_runnerHostField == null) Log.Error("topcam: WorldFrameRunner has no GameHost field");
+            }
+            if (_runnerHostField?.GetValue(__instance) is GameHost host)
+                DrawFramePostfix(host, width, height);
+        }
+
+        // Harmony postfix on GameHost.DrawFrame(int width, int height) (MeitouClient 0.24.x - 0.26.x).
         public static void DrawFramePostfix(GameHost __instance, int width, int height)
         {
             Host = __instance;

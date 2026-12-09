@@ -2,6 +2,17 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.11.0 (2026-12-08)
+
+Built against MeitouClient 0.27.0; accepts 0.24.x through 0.27.x (`>=0.24.0 <0.28.0`, verified against 0.24.0, 0.25.0, 0.26.2, and 0.27.0).
+
+### Compatibility
+
+- **MeitouClient 0.27.x support (while keeping 0.24.x through 0.26.x compatibility in one build).** Automatically
+  hooks `WorldFrameRunner.DrawFrame` on MeitouClient 0.27+ (falling back to `GameHost.DrawFrame` on 0.24 through 0.26)
+  and binds `CharacterFeed.DrawnPosition` on 0.27+ (`GameHost.DrawnPosition` on 0.24 through 0.26) via a cached
+  zero-overhead delegate, so one release runs cleanly on all current MeitouClient versions.
+
 ## 1.10.0 (2026-12-07)
 
 Built against MeitouClient 0.26.2; accepts 0.24.x through 0.26.x (`>=0.24.0 <0.27.0`, verified against 0.24.0, 0.25.0, and 0.26.2).
