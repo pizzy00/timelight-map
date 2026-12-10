@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.11.0";
+        public const string Version = "1.11.1";
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -65,15 +65,15 @@ namespace TimeLightMap
         public static int RectX = 24, RectY = 24, RectW = 480, RectH = 336;   // window pixels, origin top left; used while Corner is 0
         public static readonly AngleEase YawAngle = new AngleEase(0, true);       // degrees; both glide to a new value (AngleEase)
         public static readonly AngleEase PitchAngle = new AngleEase(90, false);   // 90: straight down; down to 35: tilted back
-        public static float Fps = 30f;
-        public static float Scale = 1f;             // render size = rect size x Scale
+        public static float Fps = 15f;
+        public static float Scale = 0.75f;          // render size = rect size x Scale
         public static float ManualExposure = -1f;   // < 0: the game's exposure (auto)
         public static bool FlipX, FlipY;
         public static bool Shadows;                 // false: the receiver block zeroed, as the reflection
         public static bool NoFog = true;            // WorldLighting.FogDistance pushed away
         public static bool NoHaze = true;           // the atmosphere's haze and weather fog off in this pass
         public static bool Wide = true;             // the wide-span distances (objects, material, characters)
-        public static string Layers = "tofc";       // t terrain, o objects (buildings), f foliage, c characters
+        public static string Layers = "toc";        // t terrain, o objects (buildings), f foliage, c characters
         public static readonly ViewTarget Target = new ViewTarget();
         public static string TargetError, FxError;
         public static bool HideWithUi = true;       // the map hides while the game's interface is hidden (F7, hud hide, the cinema's clean picture)
@@ -81,7 +81,7 @@ namespace TimeLightMap
         public static bool FrameOn;                 // a thin two-tone frame round the map
         public static bool CombatGlowOn = true;     // soft red rim glow when fighting / action is happening
         public static bool BigOn;                   // the big map: in the middle of the window, BigZoom times wider
-        public static float MoveFps;                // a moving map is drawn at most this often (0: every frame)
+        public static float MoveFps = 15f;          // a moving map is drawn at most this often (0: every frame)
         public static FollowWho Who = FollowWho.Squad;      // whom 'follow squad' / 'follow selected' keeps the map on
         static bool _uiReadBroken;                  // the interface's visibility could not be read: the map no longer hides with it
 

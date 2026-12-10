@@ -23,7 +23,7 @@
          in here. See README.txt, "The file is called Meitou.Tests.dll". -->
     <AssemblyName>Meitou.Tests</AssemblyName>
     <RootNamespace>TimeLightMap</RootNamespace>
-    <Version>1.11.0</Version>
+    <Version>1.11.1</Version>
     <Product>TimeLight Map</Product>
     <AssemblyTitle>TimeLight Map</AssemblyTitle>
     <Description>An in-game 3D picture-in-picture map for MeitouClient</Description>

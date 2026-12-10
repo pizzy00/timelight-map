@@ -2,6 +2,15 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.11.1 (2026-12-10)
+
+Built against MeitouClient 0.27.0; accepts 0.24.x through 0.27.x (`>=0.24.0 <0.28.0`).
+
+### Performance
+
+- **Leaner default minimap quality (`medium` default: 15 fps, 0.75x scale, `toc` layers).** Previously, the default `high` preset left `movefps = 0`, causing the 3D minimap (~438 draw calls including foliage) to re-render every single frame while the squad moved. Switching the default preset to `medium` (`fps = 15`, `movefps = 15`, `scale = 0.75`, `layers = toc`) cuts minimap GPU cost by over 50% with crisp corner visuals.
+- **Capped `high` preset moving redraw rate (`movefps = 30`).** Even on `high` quality, moving redraws are now capped at 30 fps instead of re-rendering every frame at 60-150+ fps (manual `topcam movefps 0` still works if you want uncapped redraws).
+
 ## 1.11.0 (2026-12-08)
 
 Built against MeitouClient 0.27.0; accepts 0.24.x through 0.27.x (`>=0.24.0 <0.28.0`, verified against 0.24.0, 0.25.0, 0.26.2, and 0.27.0).

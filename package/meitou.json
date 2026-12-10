@@ -3,6 +3,6 @@
   "apiVersion": 2,
   "entry": "TimeLightMap.MapEntry",
   "assemblies": ["Meitou.Tests.dll"],
-  "version": "1.11.0",
+  "version": "1.11.1",
   "gameVersion": ">=0.24.0 <0.28.0"
 }

@@ -80,8 +80,8 @@ namespace TimeLightMap
         [Setting("Strength", Hint = "1 solid; lower lets the game show through", Min = 0.1, Max = 1, Step = 0.05)]
         public float Alpha { get; set; } = 1f;
 
-        [Setting("Quality", Hint = "high: sharp, 30 pictures a second; medium and low cost less", Options = new[] { "low", "medium", "high" })]
-        public string Quality { get; set; } = "high";
+        [Setting("Quality", Hint = "medium (default): 15 fps, 0.75x scale, skips foliage for smooth FPS; high: 30 fps full; low: fastest", Options = new[] { "low", "medium", "high" })]
+        public string Quality { get; set; } = "medium";
 
         [Setting("Marks", Hint = "Everything drawn on the picture (the rows below)")]
         public bool Marks { get; set; } = true;

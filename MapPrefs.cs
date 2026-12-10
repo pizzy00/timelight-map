@@ -183,17 +183,17 @@ namespace TimeLightMap
             return false;
         }
 
-        /// <summary>The picture's quality: how sharp, how often it is drawn, what it renders. high is what 1.2.0 did.
+        /// <summary>The picture's quality: how sharp, how often it is drawn, what it renders.
         /// <paramref name="moveFps"/> 0: a moving map is drawn every frame.</summary>
         public static bool Quality(string word, out float scale, out float fps, out float moveFps, out string layers)
         {
             switch ((word ?? "").ToLowerInvariant())
             {
-                case "high": (scale, fps, moveFps, layers) = (1f, 30f, 0f, "tofc"); return true;
-                case "medium": (scale, fps, moveFps, layers) = (0.75f, 20f, 30f, "tofc"); return true;
-                case "low": (scale, fps, moveFps, layers) = (0.5f, 10f, 20f, "toc"); return true;
+                case "high": (scale, fps, moveFps, layers) = (1f, 30f, 30f, "tofc"); return true;
+                case "medium": (scale, fps, moveFps, layers) = (0.75f, 15f, 15f, "toc"); return true;
+                case "low": (scale, fps, moveFps, layers) = (0.5f, 10f, 15f, "toc"); return true;
             }
-            (scale, fps, moveFps, layers) = (1f, 30f, 0f, "tofc");
+            (scale, fps, moveFps, layers) = (0.75f, 15f, 15f, "toc");
             return false;
         }
 
@@ -382,7 +382,7 @@ namespace TimeLightMap
             new Opt("pitch", "90", "90 looks straight down; lower, down to 35: tilted, heights show"),
             new Opt("yaw", "0", "the map's turn: 0 north up, 90 east up (0..360)"),
             new Opt("alpha", "1", "the map's strength: 1 solid, 0.5 half see-through (0..1)"),
-            new Opt("quality", "high", "low | medium | high: how sharp and how often the picture is drawn (low and medium are faster)"),
+            new Opt("quality", "medium", "low | medium | high: how sharp and how often the picture is drawn (medium is default for smooth FPS)"),
             new Opt("marks", "on", "everything drawn on the picture (all the marks below)"),
             new Opt("names", "on", "your people's names"),
             new Opt("hostiles", "on", "red dots on characters hostile to you"),

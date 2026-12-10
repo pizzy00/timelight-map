@@ -43,8 +43,8 @@ static class V130Checks
         Check(MapPrefs.Flip("none", out bool fx, out bool fy) && !fx && !fy && MapPrefs.Flip("x", out fx, out fy) && fx && !fy && MapPrefs.Flip("Y", out fx, out fy) && !fx && fy
               && MapPrefs.Flip("yx", out fx, out fy) && fx && fy && !MapPrefs.Flip("z", out _, out _) && !MapPrefs.Flip("", out _, out _), "flip words (1.2.0 took anything)");
 
-        Check(MapPrefs.Quality("high", out float s, out float f, out float m, out string ql) && s == 1f && f == 30f && m == 0f && ql == "tofc",
-            "quality high is what 1.2.0 drew");
+        Check(MapPrefs.Quality("high", out float s, out float f, out float m, out string ql) && s == 1f && f == 30f && m == 30f && ql == "tofc",
+            "quality high caps moving redraws at 30 fps");
         Check(MapPrefs.Quality("medium", out s, out f, out m, out ql) && s < 1f && f < 30f && m > 0f && MapPrefs.Quality("LOW", out s, out f, out m, out ql) && ql == "toc"
               && !MapPrefs.Quality("ultra", out _, out _, out _, out _), "quality medium and low cost less; nothing else");
         foreach (string q in new[] { "high", "medium", "low" })
