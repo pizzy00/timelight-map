@@ -20,6 +20,7 @@ yaw = 0                 # the map's turn: 0 north up, 90 east up (0..360)
 alpha = 1               # the map's strength: 1 solid, 0.5 half see-through (0..1)
 quality = medium        # low | medium | high: how sharp and how often the picture is drawn (medium is default for smooth FPS)
 marks = on              # everything drawn on the picture (all the marks below)
+context = auto          # auto (prioritize urgent reports) | cycle (rotate all reports) | off
 names = on              # your people's names
 hostiles = on           # red dots on characters hostile to you
 foelabels = auto        # auto (labels enemies attacking your squad) | on (all visible hostiles) | off (dots only)

@@ -23,6 +23,7 @@ public static class Embedding
     private readonly record struct Frame(Vector4 WorldBounds, GpuTexture Texture, SampledTexture Sampled, bool FlipV);
 
     internal static bool EmbeddedMode => owner is not null;
+    internal static bool HasFrame => frame.HasValue;
     internal static FrameRequest? PendingFrame => request;
 
     public static bool TrySetEmbeddedMode(string consumer, bool enabled)
@@ -83,13 +84,14 @@ public static class Embedding
     {
         rendererReady = ready;
         if (ready) return;
+        owner = null;
         request = null;
         frame = null;
     }
 
     internal static void Publish(FrameRequest rendered, GpuTexture texture, SampledTexture sampled, bool flipV)
     {
-        if (rendererReady && request is not null)
+        if (rendererReady && request == rendered)
             frame = new(rendered.WorldBounds, texture, sampled, flipV);
     }
 

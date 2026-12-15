@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
-using System.Reflection;
 using System.Text;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Ui;
@@ -20,7 +19,7 @@ namespace TimeLightMap
     /// <summary>Whom 'follow' keeps the map on: the active squad (the squad bar's), or the people selected now.</summary>
     internal enum FollowWho { Squad, Selected }
 
-    /// <summary>The player's living characters as this frame draws them (GameHost.DrawnPosition: between the last two
+    /// <summary>The player's living characters as this frame draws them (CharacterFeed.DrawnPosition: between the last two
     /// snapshots, where the 3D figures stand), the active squad first (the squad bar's squad, its leader first, in squad
     /// order), then everybody else of the player's; and the middle of the people the map follows. Read once a frame on the
     /// render hook, for the follow target and the marks.</summary>
@@ -41,54 +40,13 @@ namespace TimeLightMap
         static readonly CharacterSnapshot[] _who = new CharacterSnapshot[Max];
         static readonly double[] _x = new double[Max], _y = new double[Max], _z = new double[Max];
         static readonly bool[] _taken = new bool[Max];
-        static Func<GameHost, CharacterSnapshot, Vector3> _drawnPos;
-        static bool _drawnPosTried;
 
-        /// <summary>Smooth interpolated world position of a character for this frame. Resolves once across both
-        /// MeitouClient 0.24-0.26 (GameHost.DrawnPosition) and 0.27+ (GameHost.Characters.DrawnPosition), falling back
-        /// safely to c.Position if neither exists.</summary>
+        // Both supported clients expose the interpolated feed directly. Avoid reflection per visible character.
         public static Vector3 DrawnPos(GameHost host, CharacterSnapshot c)
         {
-            if (!_drawnPosTried)
-            {
-                _drawnPosTried = true;
-                try
-                {
-                    const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                    var direct = typeof(GameHost).GetMethod("DrawnPosition", flags, null, new[] { typeof(CharacterSnapshot) }, null);
-                    if (direct != null && direct.ReturnType == typeof(Vector3))
-                    {
-                        _drawnPos = (Func<GameHost, CharacterSnapshot, Vector3>)direct.CreateDelegate(typeof(Func<GameHost, CharacterSnapshot, Vector3>));
-                    }
-                    else
-                    {
-                        var feedField = typeof(GameHost).GetField("Characters", flags);
-                        var feedMethod = feedField?.FieldType.GetMethod("DrawnPosition", flags, null, new[] { typeof(CharacterSnapshot) }, null);
-                        if (feedField != null && feedMethod != null && feedMethod.ReturnType == typeof(Vector3))
-                        {
-                            var delType = typeof(Func<,,>).MakeGenericType(feedField.FieldType, typeof(CharacterSnapshot), typeof(Vector3));
-                            var open = feedMethod.CreateDelegate(delType);
-                            var binder = typeof(Pack).GetMethod(nameof(BindFeed), BindingFlags.Static | BindingFlags.NonPublic)
-                                .MakeGenericMethod(feedField.FieldType);
-                            _drawnPos = (Func<GameHost, CharacterSnapshot, Vector3>)binder.Invoke(null, new object[] { feedField, open });
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    Log.Error("topcam: DrawnPosition resolver fell back to snapshot Position: " + e.Message);
-                }
-            }
-            if (_drawnPos != null && host != null)
-            {
-                try { return _drawnPos(host, c); } catch { }
-            }
-            return c.Position;
+            try { return host?.Characters?.DrawnPosition(c) ?? c.Position; }
+            catch { return c.Position; }
         }
-
-        static Func<GameHost, CharacterSnapshot, Vector3> BindFeed<TFeed>(FieldInfo feedField, Func<TFeed, CharacterSnapshot, Vector3> fn)
-            where TFeed : class =>
-            (host, c) => feedField.GetValue(host) is TFeed feed ? fn(feed, c) : c.Position;
 
         public static long KeyOf(CharacterSnapshot c) => ((long)c.Id.Slot << 32) | (uint)c.Id.Generation;
 
@@ -217,6 +175,7 @@ namespace TimeLightMap
         public static int LastGamePlaces;
         public static string TradersError;              // a failure there switches off only the traders layer
         public static int LastTraders;
+        public static readonly MapContext Context = new();
         public static FoeLabelMode FoeLabels = FoeLabelMode.Auto;
         public static int LastFoeLabels;
         public static FovMode Fov = FovMode.Stealth;
@@ -304,7 +263,8 @@ namespace TimeLightMap
         static int _frontCount, _backCount;
         static float _clipX, _clipY, _clipW, _clipH;
         static readonly Dictionary<string, Vector2> Sizes = new Dictionary<string, Vector2>(StringComparer.Ordinal);
-        static (int Height, float Min, int Mode, float Scale) _sizesFor;
+        static (int Height, float Min, int Mode, float Scale, float FontSize, float UiScale) _sizesFor;
+        static bool _canMeasure;
         static float _lineGuess = 24f;
         static readonly UiControl[] _control = new UiControl[MaxText];
         static readonly TextItem[] _controlOf = new TextItem[MaxText];
@@ -326,6 +286,8 @@ namespace TimeLightMap
             public int DownCount, MemberCount;
         }
         static SquadBarsState _bars;
+        static readonly List<UiControl> BarControls = new(32);
+        static (float X, float Y, float Width, float Row, float Scale, int Alpha, float Hp, float Fed, bool Organic, int Down) _barKey;
 
         /// <summary>The text styles at an alpha (hundredths): name, leader, place, scale and N, moving trader, hostile group.</summary>
         static Dictionary<string, string>[] StylesAt(int alpha)
@@ -444,12 +406,26 @@ namespace TimeLightMap
         /// masks the shapes, the texts outside it are left out here). Each layer is drawn only while its switch is on (Layers);
         /// the cone goes under everything; the layers before your people leave their own shapes free (they never run short).</summary>
         public static void Build(GameHost host, TerrainRenderer terrain, in MapView v, float rx, float ry, float rw, float rh, float alpha,
-            in CamPose cam, double gameSeconds, bool round)
+            in CamPose cam, double gameSeconds, bool round, double now)
         {
             lock (Gate)
             {
                 ShapeCount = 0;
                 _backCount = 0;
+                var player = host.Player;
+                _canMeasure = player != null && player.CanMeasureUiText;
+                if (_canMeasure)
+                {
+                    var key = (player.Height, player.TitleOpen ? 0f : player.StandardPixels, (int)player.UiMode,
+                        TextScale, player.FontSize, player.InterfaceScale);
+                    if (key != _sizesFor || Sizes.Count > 512)
+                    {
+                        _lineGuess = 24f;
+                        Sizes.Clear();
+                        _sizesFor = key;
+                        Array.Clear(_control);
+                    }
+                }
                 _terrain = terrain;
                 _alpha = (byte)Math.Clamp((int)MathF.Round(alpha * 100f), 0, 100);
                 (_round, _rw, _rh, _radius) = (round, rw, rh, MapShape.Radius(rw, rh));
@@ -463,6 +439,7 @@ namespace TimeLightMap
                     int people = Math.Min(Pack.Count, MaxPeople);
                     int each = 4 + (MapLayers.On(lay, MapLayers.Arrows) ? 2 : 0) + (MapLayers.On(lay, MapLayers.Hurt) ? 1 : 0);
                     _limit = MaxShapes - Math.Min(people * each, MaxShapes / 2);
+                    Context.Begin(Pack.HasCentre ? Pack.CentreX : v.Cx, Pack.HasCentre ? Pack.CentreZ : v.Cz);
                     PeopleLayout(v, rw, rh, lay, gameSeconds);      // first, so the place labels can keep off the names and dots
                     if (MapLayers.On(lay, MapLayers.Cone)) ConeLayer(cam, v, rw, rh);
                     if (Fov != FovMode.Off || RunArrows) FovAndNpcLayer(host, v, rw, rh, gameSeconds);
@@ -478,6 +455,8 @@ namespace TimeLightMap
                     if (MapLayers.On(lay, MapLayers.Foes)) FoesDraw(v, rw, rh);
                     _limit = MaxShapes;
                     PeopleDraw(v, rw, rh);
+                    Context.Update(now);
+                    DrawContext(v, rw, rh);
                     if (ShowSquadBars) ReadSquadBarsLayer(host);
                     else _bars.Active = false;
                 }
@@ -500,6 +479,8 @@ namespace TimeLightMap
         static void Shape(float kind, float a0, float a1, float a2, float a3, float size, float pal, float param)
         {
             if (ShapeCount >= _limit || ShapeCount >= MaxShapes) return;
+            if (!float.IsFinite(a0) || !float.IsFinite(a1) || !float.IsFinite(a2) || !float.IsFinite(a3)
+                || !float.IsFinite(size) || !float.IsFinite(param)) return;
             int o = ShapeCount++ * 8;
             var s = Shapes;
             (s[o], s[o + 1], s[o + 2], s[o + 3]) = (a0, a1, a2, a3);
@@ -512,17 +493,30 @@ namespace TimeLightMap
 
         static void Text(string text, float x, float y, float w, float h, byte style)
         {
-            if (_backCount >= MaxText || string.IsNullOrEmpty(text) || !Fits(x, y, w, h)) return;
+            if (!_canMeasure || _backCount >= MaxText || string.IsNullOrEmpty(text) || !(w > 0 && h > 0) || !Fits(x, y, w, h)) return;
+            Backing(x, y, w, h);
             _back[_backCount++] = new TextItem { Text = text, X = x, Y = y, W = w, H = h, Style = style };
         }
 
-        /// <summary>The size a text is drawn at: measured by the HUD the first time it showed it, a guess until then.</summary>
+        /// <summary>Measure before layout, so the circle test and the HUD use the same bounds even on the first frame.</summary>
         static void Size(string text, out float w, out float h)
         {
             if (Sizes.TryGetValue(text, out var s))
             {
                 (w, h) = (s.X, s.Y);
                 return;
+            }
+            if (_canMeasure && TopCam.Host.Player.WrapUiCaption(Font, text, TextScale, 100000f, _sizesFor.Min) is { } wrapped)
+            {
+                var measured = wrapped.Size;
+                w = MathF.Ceiling(measured.Width) + (text.IndexOf('#') >= 0 ? 14f : 4f);
+                h = MathF.Ceiling(measured.Height) + 2f;
+                if (float.IsFinite(w) && float.IsFinite(h) && h > 4f)
+                {
+                    Sizes[text] = new Vector2(w, h);
+                    _lineGuess = h;
+                    return;
+                }
             }
             h = _lineGuess;
             w = CaptionText.ShownLength(text) * _lineGuess * 0.44f + 4f;
@@ -539,7 +533,7 @@ namespace TimeLightMap
 
         static bool Inside(float px, float py, float rw, float rh, float inset)
         {
-            if (px < inset || py < inset || px > rw - inset || py > rh - inset) return false;
+            if (!(px >= inset && py >= inset && px <= rw - inset && py <= rh - inset)) return false;
             if (!_round) return true;
             float r = _radius - inset;
             if (!(r > 0f)) return false;
@@ -547,31 +541,86 @@ namespace TimeLightMap
             return dx * dx + dy * dy <= r * r;
         }
 
-        /// <summary>Where the scale bar starts and stands: the bottom left; on a round map the bottom middle (bar and text
-        /// centred together, nudged up slightly when Game speed sits underneath it).</summary>
+        // The lower HUD panels and Classic notification strip can cover the bottom of the big map.
+        static bool CentreChrome => _round || TopCam.BigOn;
+        static float ChromeY(float rh) => TopCam.BigOn ? rh * 0.5f - _radius * 0.74f
+            : _round ? rh * 0.5f + _radius * (ShowSpeed ? 0.74f : 0.80f) : rh - 13f;
+
         static void ScaleSpot(float rw, float rh, float len, float textW, out float x0, out float y)
         {
-            if (_round)
-            {
-                float frac = ShowSpeed ? 0.74f : 0.80f;
-                (x0, y) = (rw * 0.5f - (len + 7f + textW) * 0.5f, rh * 0.5f + _radius * frac);
-                return;
-            }
-            (x0, y) = (12f, rh - 13f);
+            x0 = CentreChrome ? (rw - len - 7f - textW) * 0.5f : 12f;
+            y = ChromeY(rh);
         }
 
-        /// <summary>Reserves the bottom chrome band (scale bar, optional clock/cats/speed) in both squad and place layouts.</summary>
-        static void AddBottomChromeObstacle(Action<float, float, float, float> add, float rw, float rh, int lay)
+        /// <summary>Reserve space for the scale and optional clock, money and speed in both label layouts.</summary>
+        static float ReportY(float rh) => TopCam.BigOn ? rh * 0.5f + _radius * 0.76f
+            : _round ? rh * 0.5f - _radius * 0.66f : 8f + _lineGuess * 0.5f;
+
+        static void DrawContext(in MapView v, float rw, float rh)
         {
+            string caption = Context.Caption;
+            if (!_canMeasure || caption == null || _backCount >= MaxText || rw < 150 || rh < 140) return;
+            float cx = rw * (_round && !TopCam.BigOn ? 0.455f : 0.5f), cy = ReportY(rh);
+            float width = _round ? _radius * 0.98f : rw - 92f;
+            Size(caption, out float w, out float h);
+            if (w > width)
+            {
+                caption = Context.ShortCaption;
+                Size(caption, out w, out h);
+            }
+            if (w > width || !Fits(cx - w / 2, cy - h / 2, w, h)) return;
+            var topic = Context.Current;
+            byte style = topic switch
+            {
+                Topic.Place => StylePlace,
+                Topic.Squad => StyleChrome,
+                Topic.Trader => StyleTrader,
+                Topic.Route => StyleLeader,
+                _ => StyleFoe
+            };
+            var f = Context.Focus;
+            if (topic != Topic.Squad || f.Count > 1)
+            {
+                double y = topic is Topic.Place or Topic.Trader or Topic.Route ? Ground(v, f.X, f.Z) : f.Y;
+                v.ToPixel(f.X, y, f.Z, rw, rh, out float x, out float z);
+                float pal = topic switch
+                {
+                    Topic.Place => PalPlace, Topic.Trader => PalTrader, Topic.Route => PalRoute,
+                    Topic.Squad => PalChrome, _ => PalHostile
+                };
+                if (Inside(x, z, rw, rh, 13f))
+                    Shape(Ring, x, z, 12f, 1.5f, 0f, pal, 0f);
+                else
+                {
+                    float dx = x - rw / 2, dy = z - rh / 2, len = MathF.Sqrt(dx * dx + dy * dy);
+                    if (float.IsFinite(len) && len > 0)
+                    {
+                        dx /= len;
+                        dy /= len;
+                        float edge = _round ? _radius - 5f : MathF.Min((rw / 2 - 5f) / MathF.Abs(dx), (rh / 2 - 5f) / MathF.Abs(dy));
+                        Shape(Triangle, rw / 2 + dx * edge, rh / 2 + dy * edge, dx, dy, 10f, pal, 5f);
+                    }
+                }
+            }
+            Text(caption, cx - w / 2, cy - h / 2, w, h, style);
+        }
+
+        static void AddChromeObstacle(Action<float, float, float, float> add, float rw, float rh, int lay)
+        {
+            if (Context.Enabled && rw >= 150 && rh >= 140)
+            {
+                float cy = ReportY(rh), half = _lineGuess * 0.5f + 5f;
+                add(rw * 0.16f, cy - half, rw * 0.8f, cy + half);
+            }
             bool scale = MapLayers.On(lay, MapLayers.Scale);
             bool info = ShowClock || ShowCats;
-            if (_round)
+            if (CentreChrome)
             {
                 if (!scale && !info && !ShowSpeed) return;
-                float frac = ShowSpeed ? 0.74f : 0.80f;
-                float topY = rh * 0.5f + _radius * frac - 20f;
+                float topY = ChromeY(rh) - 20f;
                 if (info) topY -= _lineGuess + 6f;
-                add(rw * 0.12f, topY, rw * 0.88f, rh);
+                float bottomY = ChromeY(rh) + 20f + (ShowSpeed ? _lineGuess + 6f : 0f);
+                add(rw * 0.12f, topY, rw * 0.88f, bottomY);
                 return;
             }
             if (scale || info)
@@ -634,7 +683,6 @@ namespace TimeLightMap
             Shape(Line, x0, y - 5f, x0, y + 1f, 2f, PalChrome, 1f);
             Shape(Line, x0 + len, y - 5f, x0 + len, y + 1f, 2f, PalChrome, 1f);
             float tx = x0 + len + 7f, ty = y - th * 0.5f - 2f;
-            Backing(tx, ty, tw, th);
             Text(_scaleText, tx, ty, tw, th, StyleChrome);
         }
 
@@ -644,7 +692,6 @@ namespace TimeLightMap
             Shape(Triangle, cx + nx * 8f, cy + ny * 8f, nx, ny, 15f, PalChrome, 5.5f);
             Size("N", out float tw, out float th);
             float tx = cx - nx * 15f - tw * 0.5f, ty = cy - ny * 15f - th * 0.5f;
-            Backing(tx, ty, tw, th);
             Text("N", tx, ty, tw, th, StyleChrome);
         }
 
@@ -667,9 +714,9 @@ namespace TimeLightMap
         static void HudInfo(GameHost host, float rw, float rh, int lay)
         {
             var session = host.Session;
-            var world = session?.World;
+            var world = host.LocalWorld;
             bool scaleOn = MapLayers.On(lay, MapLayers.Scale);
-            float scaleY = _round ? rh * 0.5f + _radius * (ShowSpeed ? 0.74f : 0.80f) : rh - 13f;
+            float scaleY = ChromeY(rh);
 
             if (ShowClock || ShowCats)
             {
@@ -695,8 +742,8 @@ namespace TimeLightMap
                 {
                     Size(line, out float tw, out float th);
                     tw += 14f;
-                    float ty = scaleOn ? scaleY - th - 10f : (_round ? scaleY - th * 0.5f : rh - th - 6f);
-                    float tx = _round ? rw * 0.5f - tw * 0.5f : 12f;
+                    float ty = scaleOn ? scaleY - th - 10f : (CentreChrome ? scaleY - th * 0.5f : rh - th - 6f);
+                    float tx = CentreChrome ? rw * 0.5f - tw * 0.5f : 12f;
                     // On narrow round maps, drop the word "TIME" if the combined Day + Time + Cats pill would clip the rim.
                     if (_round && !Fits(tx, ty, tw, th) && !string.IsNullOrEmpty(clockShort))
                     {
@@ -706,11 +753,7 @@ namespace TimeLightMap
                         float cx = rw * 0.5f - cw * 0.5f;
                         if (Fits(cx, ty, cw, ch)) (line, tx, tw, th) = (compact, cx, cw, ch);
                     }
-                    if (Fits(tx, ty, tw, th))
-                    {
-                        Backing(tx, ty, tw, th);
-                        Text(line, tx, ty, tw, th, StyleChrome);
-                    }
+                    Text(line, tx, ty, tw, th, StyleChrome);
                 }
             }
 
@@ -721,13 +764,10 @@ namespace TimeLightMap
                 {
                     Size(sp, out float sw, out float sh);
                     sw += 10f;
-                    float sx = _round ? rw * 0.5f - sw * 0.5f : rw - 12f - sw;
-                    float sy = _round ? scaleY + (scaleOn ? 8f : -sh * 0.5f) : rh - 13f - sh * 0.5f - 2f;
-                    if (Fits(sx, sy, sw, sh))
-                    {
-                        Backing(sx, sy, sw, sh);
-                        Text(sp, sx, sy, sw, sh, StyleChrome);
-                    }
+                    float sx = CentreChrome ? rw * 0.5f - sw * 0.5f : rw - 12f - sw;
+                    float sy = CentreChrome ? scaleY + (scaleOn ? 8f : ShowClock || ShowCats ? sh * 0.5f + 4f : -sh * 0.5f)
+                        : rh - 13f - sh * 0.5f - 2f;
+                    Text(sp, sx, sy, sw, sh, StyleChrome);
                 }
             }
         }
@@ -757,7 +797,7 @@ namespace TimeLightMap
                 _bars.Active = false;
                 return;
             }
-            var chars = host?.Session?.World?.Characters;
+            var chars = host?.LocalWorld?.Characters;
             float hpSum = 0f, fedSum = 0f;
             float firstHunger = float.NaN, firstHudFed = float.NaN;
             int hpCount = 0, fedCount = 0, down = 0;
@@ -904,7 +944,7 @@ namespace TimeLightMap
                             pl.AddLineObstacle(layout.DotX[j] + dx / len * from, layout.DotY[j] + dy / len * from, layout.LeadX[j], layout.LeadY[j]);
                     }
                 }
-            AddBottomChromeObstacle(pl.AddObstacle, rw, rh, lay);
+            AddChromeObstacle(pl.AddObstacle, rw, rh, lay);
             if (MapLayers.On(lay, MapLayers.North))
             {
                 NorthSpot(v, rw, rh, out float nx, out float ny, out _, out _);
@@ -928,7 +968,6 @@ namespace TimeLightMap
                     pl.LeadEnd(k, out float lx, out float ly);
                     Shape(Line, pl.AnchorX[k], pl.AnchorY[k], lx, ly, 1.1f, PalLead, 0f);
                 }
-                Backing(pl.X[k], pl.Y[k], pl.W[k], pl.H[k]);
                 Text(_placeText[k], pl.X[k], pl.Y[k], pl.W[k], pl.H[k], _placeStyle[k]);
             }
             LastPlacesShown = shown;
@@ -1008,6 +1047,7 @@ namespace TimeLightMap
         {
             v.ToPixel(x, Ground(v, x, z), z, rw, rh, out float px, out float py);
             if (!Inside(px, py, rw, rh, 2f)) return;
+            Context.Offer(Topic.Place, x, v.Cy, z, name);
             var pl = PlaceSpots;
             Shape(Diamond, px, py, 3.5f, 0f, 0f, PalPlace, 0f);
             pl.AddObstacle(px - 4.5f, py - 4.5f, px + 4.5f, py + 4.5f);
@@ -1058,7 +1098,7 @@ namespace TimeLightMap
             {
                 var session = host.Session;
                 var snapshot = session?.CurrentSnapshot;
-                var squads = session?.World?.Squads;
+                var squads = host.LocalWorld?.Squads;
                 var all = snapshot?.Characters;
                 if (all != null)
                 {
@@ -1155,6 +1195,7 @@ namespace TimeLightMap
         static void AddTraderMarker(in MapView v, float rw, float rh, float px, float py, double wx, double wz, long trackKey,
             string name, double gameSeconds, bool arrows, ref int labelCount)
         {
+            Context.Offer(Topic.Trader, wx, v.Cy, wz);
             if (TraderWalk.Step(trackKey, wx, wz, gameSeconds, out double dx, out double dz) && arrows)
                 Arrow(v, px, py, 7.5f, dx, dz, PalTrader, rw, rh);
             Shape(Ring, px, py, 7.2f, 1.6f, 0f, PalTrader, 0f);
@@ -1180,7 +1221,6 @@ namespace TimeLightMap
         /// <summary>A dark rounded pill behind a text (a wide line of the shader), so it reads on bright ground.</summary>
         static void Backing(float x, float y, float w, float h)
         {
-            if (!(w > 0) || !(h > 0) || !Fits(x, y, w, h)) return;
             float thick = h * 0.94f, inset = Math.Clamp(thick * 0.5f - 4f, 0f, w * 0.5f), cy = y + h * 0.5f;
             Shape(Line, x + inset, cy, x + w - inset, cy, thick, PalBack, 0f);
         }
@@ -1213,6 +1253,8 @@ namespace TimeLightMap
                 for (int pass = 0; pass < 2 && drawn < MaxHostiles; pass++)
                 {
                     bool fightersOnly = pass == 0;
+                    // Active fighters are collected first. Without any, auto mode has no labels to build.
+                    if (!fightersOnly && drawn == 0 && FoeLabels == FoeLabelMode.Auto) wantLabels = false;
                     for (int i = 0; i < all.Count && drawn < MaxHostiles; i++)
                     {
                         var c = all[i];
@@ -1227,6 +1269,7 @@ namespace TimeLightMap
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
                         v.ToPixel(at.X, float.IsFinite(at.Y) ? at.Y : Ground(v, at.X, at.Z), at.Z, rw, rh, out px, out py);
                         if (!Inside(px, py, rw, rh, -5f)) continue;
+                        Context.Offer(c.FightsPlayer ? Topic.Fight : Topic.Hostiles, at.X, float.IsFinite(at.Y) ? at.Y : v.Cy, at.Z);
                         _foeX[drawn] = px;
                         _foeY[drawn] = py;
                         _foeFight[drawn] = c.FightsPlayer;
@@ -1387,6 +1430,11 @@ namespace TimeLightMap
                         if (c.Asleep || c.Down || !c.Conscious) continue;
                         if (c.Body is { } body && (body.Dead || body.Unconscious || body.Coma)) continue;
 
+                        var raw = c.Position;
+                        if (!float.IsFinite(raw.X) || !float.IsFinite(raw.Z)) continue;
+                        v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
+                        if (!Inside(px, py, rw, rh, -60f)) continue;
+
                         bool hostile = c.HostileToPlayer || c.FightsPlayer
                             || (relations != null && playerFaction >= 0 && c.Faction >= 0 && relations.IsHostile(c.Faction, playerFaction));
                         bool ally = !hostile && relations != null && playerFaction >= 0 && c.Faction >= 0
@@ -1395,11 +1443,6 @@ namespace TimeLightMap
                         bool wantFov = showFov && (hostile || ally || stealthActive);
                         bool wantRun = trackNpcRun && !hostile && (ally || stealthActive);
                         if (!wantFov && !wantRun) continue;
-
-                        var raw = c.Position;
-                        if (!float.IsFinite(raw.X) || !float.IsFinite(raw.Z)) continue;
-                        v.ToPixel(raw.X, raw.Y, raw.Z, rw, rh, out float px, out float py);
-                        if (!Inside(px, py, rw, rh, -60f)) continue;
 
                         var at = Pack.DrawnPos(host, c);
                         if (!float.IsFinite(at.X) || !float.IsFinite(at.Z)) continue;
@@ -1436,6 +1479,7 @@ namespace TimeLightMap
                             if (wdx * wdx + wdz * wdz <= 225.0) { alert = true; break; }
                         }
 
+                        if (alert && stealthActive) Context.Offer(Topic.Spotted, at.X, float.IsFinite(at.Y) ? at.Y : v.Cy, at.Z);
                         float yaw = float.IsFinite(c.DrawYaw) ? c.DrawYaw : c.Yaw;
                         if (!UnitFov.Project(v, yaw, UnitFov.DefaultRangeUnits, rw, rh, out float dx, out float dy, out float radPx)) continue;
 
@@ -1653,6 +1697,7 @@ namespace TimeLightMap
             var w = _waypoints;
             if (w == null || w.X == null || w.X.Length == 0) return;
             int limit = _limit;
+            Context.Offer(Topic.Route, w.X[^1], v.Cy, w.Z[^1]);
             _limit = Math.Min(limit, ShapeCount + MaxWaypointShapes);
             try
             {
@@ -1705,7 +1750,6 @@ namespace TimeLightMap
                         string caption = CaptionText.Escape(w.Name);
                         Size(caption, out float tw, out float th);
                         float tx = ex - tw * 0.5f, ty = ey - 10f - th;
-                        Backing(tx, ty, tw, th);
                         Text(caption, tx, ty, tw, th, StylePlace);
                     }
                 }
@@ -1757,6 +1801,8 @@ namespace TimeLightMap
                     if (c == null || !c.Selected) continue;
                     var path = c.Path;
                     if (path == null || path.Count == 0) continue;
+                    var goal = path[path.Count - 1];
+                    Context.Offer(Topic.Route, goal.X, float.IsFinite(goal.Y) ? goal.Y : v.Cy, goal.Z);
                     v.ToPixel(Pack.X[i], Pack.Y[i], Pack.Z[i], rw, rh, out float sx, out float sy);
                     plan.Start(sx, sy);
                     int exact = c.PathExact;
@@ -1833,6 +1879,17 @@ namespace TimeLightMap
             {
                 var c = Pack.Who[i];
                 if (c == null) continue;
+                if (Context.Enabled && (!squads || i < Pack.Squad))
+                {
+                    Context.Offer(Topic.Squad, Pack.X[i], Pack.Y[i], Pack.Z[i]);
+                    if (hurt && c.Body is { } health && !health.Dead)
+                    {
+                        if (health.Unconscious || health.Coma)
+                            Context.Offer(Topic.Down, Pack.X[i], Pack.Y[i], Pack.Z[i]);
+                        else if (MapShape.HurtLevel(health.Blood, health.WorstPart) > 0)
+                            Context.Offer(Topic.Hurt, Pack.X[i], Pack.Y[i], Pack.Z[i]);
+                    }
+                }
                 bool walking = false;
                 double hx = 0, hz = 0;
                 if (arrows)
@@ -1868,7 +1925,7 @@ namespace TimeLightMap
             _people = k;
             layout.CircleR = _round ? _radius : 0f;
             layout.ClearObstacles();
-            AddBottomChromeObstacle(layout.AddObstacle, rw, rh, lay);
+            AddChromeObstacle(layout.AddObstacle, rw, rh, lay);
             if (MapLayers.On(lay, MapLayers.North))
             {
                 NorthSpot(v, rw, rh, out float nx, out float ny, out _, out _);
@@ -1925,7 +1982,6 @@ namespace TimeLightMap
                 int l = _labelOf[j];
                 if (names && l >= 0 && !string.IsNullOrEmpty(_captionOf[l]))
                 {
-                    Backing(layout.X[l], layout.Y[l], layout.W[l], layout.H[l]);
                     Text(_captionOf[l], layout.X[l], layout.Y[l], layout.W[l], layout.H[l], IsLeader(j) ? StyleLeader : StyleName);
                 }
             }
@@ -1966,35 +2022,17 @@ namespace TimeLightMap
             {
                 if (!TopCam.MapShown(out _, out _, out _, out _)) return;
                 var player = TopCam.Host?.Player;
-                var painter = player?.UiPainter;
-                if (painter == null) return;
-                float minimum = player.TitleOpen ? 0f : player.StandardPixels;      // as SpeechBubbles measures and the HUD draws
-                var key = (player.Height, minimum, (int)painter.Mode, TextScale);
+                if (player == null || !player.CanMeasureUiText) return;
                 lock (Gate)
                 {
-                    if (key != _sizesFor || Sizes.Count > 512)
-                    {
-                        Sizes.Clear();
-                        _sizesFor = key;
-                        Array.Clear(_control, 0, _control.Length);
-                    }
                     var clip = new UiRect(_clipX, _clipY, _clipW, _clipH);
                     for (int i = 0; i < _frontCount; i++)
                     {
                         ref var t = ref _front[i];
-                        if (!Sizes.TryGetValue(t.Text, out var size))
-                        {
-                            var measured = painter.WrapCaption(Font, t.Text, TextScale, 100000f, minimum).Size;
-                            float pad = t.Text.IndexOf('#') >= 0 ? 14f : 4f;
-                            size = new Vector2(MathF.Ceiling(measured.Width) + pad, MathF.Ceiling(measured.Height) + 2f);
-                            Sizes[t.Text] = size;
-                            if (size.Y > 4f) _lineGuess = size.Y;
-                        }
-                        // a text met for the first time was laid out with a guess: its box is at least its real size
-                        float w = MathF.Max(t.W, size.X), h = MathF.Max(t.H, size.Y);
+                        float w = t.W, h = t.H;
                         var c = _control[i];
                         ref var of = ref _controlOf[i];
-                        if (c == null || !ReferenceEquals(of.Text, t.Text) || of.X != t.X || of.Y != t.Y || of.W != w || of.H != h || of.Style != t.Style
+                        if (c == null || of.Text != t.Text || of.X != t.X || of.Y != t.Y || of.W != w || of.H != h || of.Style != t.Style
                             || of.Alpha != t.Alpha
                             || _controlClip[i] != clip || c.TextScale != TextScale)
                         {
@@ -2017,7 +2055,7 @@ namespace TimeLightMap
         }
 
         /// <summary>Emits the docked Squad HP and Squad Fed bar card directly below (or above) the minimap.</summary>
-        static void AddSquadBarControls(List<UiControl> controls, float alpha, float winW, float winH)
+        static void AddSquadBarControls(List<UiControl> destination, float alpha, float winW, float winH)
         {
             if (!(winW > 64f) || !(winH > 64f)) return;
             int aByte = Math.Clamp((int)MathF.Round(alpha * 100f), 0, 100);
@@ -2032,9 +2070,18 @@ namespace TimeLightMap
             float px = MathF.Round(Math.Clamp(_clipX + (_clipW - panelW) * 0.5f, 4f, MathF.Max(4f, winW - panelW - 4f)));
             float pyBelow = MathF.Round(_clipY + _clipH + 8f);
             float pyAbove = MathF.Round(_clipY - panelH - 8f);
-            float py = (pyBelow + panelH <= winH - 4f || pyAbove < 4f)
-                ? MathF.Min(pyBelow, MathF.Max(4f, winH - panelH - 4f))
-                : pyAbove;
+            float py = pyAbove >= 4f && (TopCam.BigOn || pyBelow + panelH > winH - 4f)
+                ? pyAbove : MathF.Min(pyBelow, MathF.Max(4f, winH - panelH - 4f));
+
+            // The same immutable controls can be reused until the panel geometry, style or readings change.
+            var controls = BarControls;
+            var key = (px, py, panelW, rowH, TextScale, aByte, _bars.HpPct, _bars.FedPct, _bars.HasOrganic, _bars.DownCount);
+            if (controls.Count > 0 && key == _barKey)
+            {
+                destination.AddRange(controls);
+                return;
+            }
+            controls.Clear();
 
             // Subtle outer border and dark translucent card
             controls.Add(new UiControl("topcam-sb-border", "Widget", new UiRect(px - 1f, py - 1f, panelW + 2f, panelH + 2f),
@@ -2067,6 +2114,8 @@ namespace TimeLightMap
                 controls.Add(new UiControl("topcam-sb-downtxt", "TextBox", new UiRect(px + padX, dy, panelW - padX * 2f, downH),
                     downText, "", "", true, BarStyle("1 0.42 0.36", "Center", aByte), Vector4.Zero, Pickable: false, TextScale: TextScale));
             }
+            _barKey = key;
+            destination.AddRange(controls);
         }
 
         static void AddMeterRow(List<UiControl> controls, string id, string label, float pct, string valText, string textColour,
@@ -2216,6 +2265,18 @@ namespace TimeLightMap
                     // the same switch as 'topcam layer foes'
                     if (a.Count != 2 || !MapPrefs.OnOff(a[1], out bool on)) return "usage: topcam hostiles on|off   (the red dots of characters hostile to you; = topcam layer foes)";
                     SetLayer(MapLayers.Foes, on);
+                    return "";
+                }
+                case "context":
+                {
+                    if (a.Count == 2 && a[1].Equals("next", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Context.Next();
+                        return "";
+                    }
+                    if (a.Count != 2 || !MapContext.Parse(a[1], out var mode))
+                        return "usage: topcam context auto|cycle|off|next";
+                    Context.Set(mode);
                     return "";
                 }
                 case "foelabels":
@@ -2413,6 +2474,8 @@ namespace TimeLightMap
             sb.Append(",\"routes\":{\"drawn\":").Append(LastRoutes).Append(",\"same\":").Append(LastRoutesSkipped)
               .Append(",\"error\":").Append(MapMath.JsonText(RouteError)).Append('}');
             sb.Append(",\"hurt\":").Append(LastHurt);
+            sb.Append(",\"context\":{\"mode\":").Append(MapMath.JsonText(Context.Mode.ToString().ToLowerInvariant()))
+              .Append(",\"caption\":").Append(MapMath.JsonText(Context.Caption)).Append('}');
             sb.Append(",\"foeLabels\":{\"mode\":").Append(MapMath.JsonText(MapPrefs.FoeLabelsWord(FoeLabels))).Append(",\"shown\":").Append(LastFoeLabels).Append('}');
             sb.Append(",\"hud\":{\"squadBars\":").Append(ShowSquadBars ? "true" : "false")
               .Append(",\"clock\":").Append(ShowClock ? "true" : "false")

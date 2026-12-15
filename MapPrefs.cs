@@ -384,6 +384,7 @@ namespace TimeLightMap
             new Opt("alpha", "1", "the map's strength: 1 solid, 0.5 half see-through (0..1)"),
             new Opt("quality", "medium", "low | medium | high: how sharp and how often the picture is drawn (medium is default for smooth FPS)"),
             new Opt("marks", "on", "everything drawn on the picture (all the marks below)"),
+            new Opt("context", "auto", "auto (prioritize urgent reports) | cycle (rotate all reports) | off"),
             new Opt("names", "on", "your people's names"),
             new Opt("hostiles", "on", "red dots on characters hostile to you"),
             new Opt("foelabels", "auto", "auto (labels enemies attacking your squad) | on (all visible hostiles) | off (dots only)"),

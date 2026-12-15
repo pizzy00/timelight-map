@@ -92,6 +92,10 @@ namespace TimeLightMap
         [Setting("Hostiles", Hint = "Red dots on characters hostile to you")]
         public bool Hostiles { get; set; } = true;
 
+        [Setting("Map updates", Hint = "Auto prioritizes urgent events. Cycle shows every available topic. Off hides updates.",
+            Options = new[] { "auto", "cycle", "off" })]
+        public string Context { get; set; } = "auto";
+
         [Setting("Hostile labels", Hint = "auto: labels enemies attacking your squad; on: all visible hostiles; off: red dots only",
             Options = new[] { "auto", "on", "off" })]
         public string FoeLabels { get; set; } = "auto";
@@ -169,7 +173,7 @@ namespace TimeLightMap
         {
             ("Map", "map"), ("Corner", "corner"), ("Size", "size"), ("Shape", "shape"), ("Frame", "frame"), ("CombatGlow", "combatglow"), ("Follow", "follow"),
             ("Zoom", "zoom"), ("AutoZoom", "autozoom"), ("MinZoom", "minzoom"), ("CombatZoom", "combatzoom"), ("CombatMinZoom", "combatminzoom"), ("Pitch", "pitch"), ("Alpha", "alpha"), ("Quality", "quality"), ("Marks", "marks"), ("Names", "names"),
-            ("Hostiles", "hostiles"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("RunArrows", "runarrows"), ("Fov", "fov"), ("FovStyle", "fovstyle"), ("Routes", "routes"), ("Hurt", "hurt"),
+            ("Hostiles", "hostiles"), ("Context", "context"), ("FoeLabels", "foelabels"), ("Traders", "traders"), ("Places", "places"), ("Cone", "cone"), ("Arrows", "arrows"), ("RunArrows", "runarrows"), ("Fov", "fov"), ("FovStyle", "fovstyle"), ("Routes", "routes"), ("Hurt", "hurt"),
             ("ScaleBar", "scale"), ("North", "north"), ("SquadBars", "squadbars"), ("Clock", "clock"), ("Cats", "cats"), ("Speed", "speed"),
             ("TextScale", "textscale"), ("HideWithUi", "hidewithui"), ("Keys", "keys"),
             ("KeyToggle", "key_toggle"), ("KeyBig", "key_big"), ("KeyZoomIn", "key_zoomin"), ("KeyZoomOut", "key_zoomout"),
@@ -222,10 +226,11 @@ namespace TimeLightMap
                 case "combatminzoom": CombatMinZoom = Number(text, (float)MapPrefs.MinZoom, 500f, (float)MapPrefs.DefaultCombatMinZoom); break;
                 case "pitch": Pitch = Number(text, TopCam.MinPitch, 90f, 90f); break;
                 case "alpha": Alpha = Number(text, 0.1f, 1f, 1f); break;
-                case "quality": Quality = Pick(QualityOptions, text, "high"); break;
+                case "quality": Quality = Pick(QualityOptions, text, "medium"); break;
                 case "marks": Marks = Switch(text, true); break;
                 case "names": Names = Switch(text, true); break;
                 case "hostiles": Hostiles = Switch(text, true); break;
+                case "context": Context = MapContext.Parse(text, out var mode) ? mode.ToString().ToLowerInvariant() : "auto"; break;
                 case "foelabels": FoeLabels = MapPrefs.FoeLabels(text, out var flm) ? MapPrefs.FoeLabelsWord(flm) : "auto"; break;
                 case "traders": Traders = Switch(text, true); break;
                 case "places": Places = Switch(text, true); break;
@@ -273,6 +278,7 @@ namespace TimeLightMap
             "marks" => MapPrefs.OnOffWord(Marks),
             "names" => MapPrefs.OnOffWord(Names),
             "hostiles" => MapPrefs.OnOffWord(Hostiles),
+            "context" => Context,
             "foelabels" => FoeLabels,
             "traders" => MapPrefs.OnOffWord(Traders),
             "places" => MapPrefs.OnOffWord(Places),

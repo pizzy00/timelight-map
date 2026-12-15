@@ -1,4 +1,4 @@
-TimeLight Map 1.11.0
+TimeLight Map 1.12.0
 ====================
 
 A live 3D map in a corner of the game window, for MeitouClient.
@@ -26,8 +26,7 @@ in a small config file, or in the game's console.
 REQUIREMENTS
 ------------
 
-  - MeitouClient 0.24.x through 0.27.x (the open-source engine that runs Kenshi's game files). The mod is built against 0.27.0
-    (verified on 0.24.0, 0.25.0, 0.26.2, and 0.27.0). The game refuses to load it on anything older than 0.24.0 or from 0.28.0 on.
+  - MeitouClient 0.28.x, 0.29.x or 0.30.x (the open-source engine that runs the Kenshi game files).
     On MeitouClient 0.22.x use TimeLight Map 1.4.0; on 0.21.x use 1.3.1; on 0.20.x use 1.3.0; on 0.19.x use 1.1.0; on
     0.17.x use 1.0.0.
   - It does NOT run on stock Kenshi or on RE_Kenshi. Those ignore the code; nothing happens there.
@@ -54,7 +53,7 @@ INSTALL
      N shows and hides it, Shift+N makes it big, = and - zoom.
 
   The game's log output then has the line:
-         mod       timelight-map: TimeLight Map 1.11.0 ready: 8 patches, 0 failed; ...
+         mod       timelight-map: TimeLight Map 1.12.0 ready: 8 patches, 0 failed; ...
 
   To remove the mod: untick it, or delete the folder. The mod keeps no data in your saves. The game itself notes
   which code mods a save was made with and tells you once when that list has changed; the save loads either way.
@@ -63,13 +62,13 @@ INSTALL
 THE FILE IS CALLED Meitou.Tests.dll. WHY?
 -----------------------------------------
 
-The map needs parts of the engine that MeitouClient 0.24 through 0.27 keep internal (its renderer and its HUD). The engine lets
+The map needs parts of the engine that MeitouClient 0.28 through 0.30 keep internal (its renderer and its HUD). The engine lets
 exactly one assembly name see those parts: "Meitou.Tests", the name of its own test project. So the mod's DLL carries
 that name. It contains no tests and nothing of MeitouClient's; it is this mod's own code, and the source is in
-TimeLightMap-1.11.0-source.zip. What this means for you:
+the project repository. What this means for you:
 
-  - The mod is tied to MeitouClient 0.24.x through 0.27.x. Internal parts change without notice; a new MeitouClient release may need
-    a new build of this mod. The mod declares the versions it accepts (">=0.24.0 <0.28.0"); outside them the game
+  - The mod is tied to MeitouClient 0.28.x through 0.30.x. Internal parts change without notice; a new MeitouClient release may need
+    a new build of this mod. The mod declares the versions it accepts (">=0.28.0 <0.31.0"); outside them the game
     leaves it out with a notice instead of crashing. On a later release a part that no longer fits switches itself off
     and says so in the log.
   - If a later MeitouClient closes this door, the mod will need another way in.
@@ -145,11 +144,12 @@ game and type  topcam save file  to write the file from what you see.
                                                                               so heights show
   yaw          0..360                                            0            the map's turn: 0 north up, 90 east up
   alpha        0..1                                              1            1 solid, 0.5 half see-through
-  quality      low | medium | high                               high         how sharp and how often the picture is drawn
+  quality      low | medium | high                               medium       how sharp and how often the picture is drawn
                                                                               (see "The picture" below)
   marks        on | off                                          on           everything drawn on the picture
   names        on | off                                          on           your people's names
   hostiles     on | off                                          on           red dots on characters hostile to you
+  context      auto | cycle | off                               auto         one live update at a time (see below)
   foelabels    auto | on | off                                   auto         auto: labels enemies attacking your squad;
                                                                               on: all visible hostiles; off: dots only
   traders      on | off                                          on           green markers and names on moving trade
@@ -225,6 +225,18 @@ Everyday:
   topcam follow camera              stay on the spot the main view looks at
   topcam follow off                 stay where it is
   topcam quality medium             low | medium | high (see "The picture")
+  topcam context auto               hold each report for seven seconds. If anyone goes down, a fight starts or a
+                                     stealth watcher spots you, rotate only the urgent reports until things calm down.
+  topcam context cycle              cycle all available reports every five seconds, even during combat
+  topcam context next               step to the next eligible report now
+  topcam context off                hide the report and its highlight
+
+  The ring picks out the closest subject of the report. A pointer at the edge means it is outside the picture.
+  Bearings use the north arrow. Range is measured from the squad center, or the map center if no squad is present.
+  SQUAD gives the member count and highlights the member farthest from the center, with that distance in metres.
+  Reports use the enabled layers, including Hurt for injuries and downed members, Routes for destinations and
+  FOV for stealth alerts. Very small maps can hide a report that does not fit. Your camera and selection stay put.
+
   topcam marks off                  the bare picture, nothing drawn on it;  topcam marks on  brings it back
   topcam pitch 60                   tilt the view (35..90; 90 is straight down);  topcam pitch 60 --over 2  glides there in 2 s
   topcam alpha 0.6                  see-through (0..1);  topcam alpha 0 --over 1  fades it out in 1 s
@@ -271,10 +283,9 @@ centre under "now"):
 
 The picture:
 
-  topcam quality high               the three presets:  high   full sharpness, a still map 30 times a second,
-                                                                a moving map every frame, everything rendered
-                                                        medium 0.75 sharpness, still 20 a second, moving 30
-                                                        low    0.5 sharpness, still 10 a second, moving 20, no plants
+  topcam quality high               high    full resolution, 30 redraws per second, includes foliage
+                                    medium  0.75 scale, 15 redraws per second, no foliage (default)
+                                    low     0.5 scale, 10 redraws per second when still, 15 moving, no foliage
                                     the settings below change one part each (quality then reads "custom")
   topcam fps 30                     how often a still map is redrawn
   topcam movefps 30                 how often a moving map is redrawn at most (0: every frame)
@@ -326,7 +337,7 @@ warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full text i
 
 The complete source code is in TimeLightMap-1.8.0-source.zip, published together with this zip.
 
-The mod is built against MeitouClient 0.24.0, which is licensed GPL-3.0-or-later, and patches it at run time with
+The mod is built against MeitouClient, which is licensed GPL-3.0-or-later, and patches it at run time with
 Harmony, which is licensed MIT. Both come with the game; neither is included here. No game data or assets are included.
 
 

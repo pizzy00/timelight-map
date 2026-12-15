@@ -6,13 +6,17 @@ hostiles as red dots with smart attacker faction/type labels, moving trade carav
 discovered town names, a dotted cone for where your camera looks, a scale bar, a north arrow, and optional docked
 Squad HP & Fed bars, Day/Clock, Cats, and Game Speed widgets.
 
+**Map updates** highlight a location and show its distance and compass bearing from your squad. Auto keeps urgent
+reports in view while someone is down, fighting or spotted. During quiet stretches it rotates through injuries,
+hostiles, destinations, traders, places and squad spread. Choose Cycle for all available reports every five seconds,
+or Off to hide the strip. Use `topcam context next` to step forward without moving the camera.
+
 Set it up on the game's settings page (Settings > Mods > TimeLight Map), with hotkeys while you play (N show/hide,
 Shift+N big map, `=` / `-` zoom), in a small config file, or in the game's console (`topcam ...`).
-1.11.0 supports MeitouClient 0.24.x, 0.25.x, 0.26.x, and 0.27.x (including 0.27.0 and 0.27.1 nightlies). New in 1.11.0: updated for MeitouClient 0.27's refactored `WorldFrameRunner.DrawFrame` and `CharacterFeed.DrawnPosition` while staying backwards compatible with 0.24 through 0.26 in a single build. Also includes the Control Barrier Function (CBF) framing filter, dual-trajectory zoom drift feedback, C1 monotone cubic Hermite angle glides, stealth FOV cones & facing pointers (`fov`, `fovstyle`), running direction arrows (`runarrows`), automatic combat close-up zoom (`combatzoom`), combat rim glow (`combatglow`), smart hostile labels (`foelabels`), optional docked Squad HP & Fed bars (`squadbars`), Day/Clock/Cats/Speed widgets, moving trade caravans (`traders`), and the `TimeLightMap.Embedding` API; see the
-[CHANGELOG](CHANGELOG.md).
+The default Medium preset draws the 3D view up to 15 times per second. The overlay updates every frame. See the [changelog](CHANGELOG.md) for details.
 
 - **Download:** [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839458940), [Nexus Mods](https://www.nexusmods.com/kenshi/mods/2285), or the zip under [Releases](../../releases)
-- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.24.x through 0.27.x (TimeLight Map 1.11.0). On MeitouClient 0.22.x use
+- **Needs:** [MeitouClient](https://github.com/VlcekM/MeitouClient) 0.28.x, 0.29.x or 0.30.x. On MeitouClient 0.22.x use
   [1.4.0](../../releases/tag/v1.4.0), on 0.21.x use [1.3.1](../../releases/tag/v1.3.1), on 0.20.x use
   [1.3.0](../../releases/tag/v1.3.0), on 0.19.x use [1.1.0](../../releases/tag/v1.1.0), on 0.17.x use
   [1.0.0](../../releases/tag/v1.0.0). It does not run on stock Kenshi or RE_Kenshi.

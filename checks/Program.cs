@@ -116,6 +116,11 @@ static class Program
         v.ToPixel(1000, 50, 2000, w, h, out float px, out float py);
         Near(px, w / 2, 1e-3, "centre x");
         Near(py, h / 2, 1e-3, "centre y");
+        v.ToPixel(1000, double.NaN, 2000, w, h, out _, out float missingHeight);
+        Near(missingHeight, h / 2, 1e-3, "missing elevation cannot hide a top-down marker");
+        var tilted = View(1000, 50, 2000, 3000, w / h, 25, 45);
+        tilted.ToPixel(1000, double.PositiveInfinity, 2000, w, h, out _, out missingHeight);
+        Near(missingHeight, h / 2, 1e-3, "missing elevation uses the tilted map centre height");
         v.ToPixel(1000 + 1500, 50, 2000, w, h, out px, out py);
         Near(px, w, 1e-3, "east edge is the picture's right edge (+X right)");
         v.ToPixel(1000, 50, 2000 - 1500 / (w / h), w, h, out px, out py);
@@ -248,6 +253,12 @@ static class Program
     static void TargetFollow()
     {
         const double dt = 1 / 118.0;
+        var loading = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 1500 };
+        loading.Step(dt, true, double.NaN, 100);
+        Check(loading.WaitingForPoint && double.IsFinite(loading.Cx), "invalid first snapshot cannot poison follow");
+        loading.Step(dt, true, 700, 100);
+        loading.Step(dt, true, 900, double.PositiveInfinity);
+        Check(loading.Cx == 700 && loading.Cz == 100, "follow holds its last valid centre across bad snapshots");
         var t = new ViewTarget { Mode = TargetMode.Follow, FollowSpan = 3000, Ease = 0.5 };
         t.Start(0, 0, 1500, 0);
         // the squad walks east at 50 units a second

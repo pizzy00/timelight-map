@@ -85,6 +85,7 @@ namespace TimeLightMap
 
         public void ToPixel(double x, double y, double z, double w, double h, out float px, out float py)
         {
+            if (!double.IsFinite(y)) y = Cy;
             double dx = x - Cx, dz = z - Cz;
             double right = dx * CosYaw + dz * SinYaw;
             double up = (dx * SinYaw - dz * CosYaw) * SinPitch + (y - Cy) * CosPitch;
@@ -519,6 +520,7 @@ namespace TimeLightMap
         public void Step(double dt, bool havePoint, double pointX, double pointZ, double spread = -1, bool combatActive = false, double combatSpread = -1)
         {
             if (Mode == TargetMode.None) return;
+            havePoint &= double.IsFinite(pointX) && double.IsFinite(pointZ);
             bool cold = !_started;      // nobody gave a start: begin at the aim itself (a cut, never a sweep from nowhere)
             if (cold) Start(0, 0, FollowSpan, 0);
             bool cut = false;
@@ -1365,35 +1367,14 @@ namespace TimeLightMap
             || s.IndexOf("nomad", StringComparison.OrdinalIgnoreCase) >= 0
             || s.IndexOf("vendor", StringComparison.OrdinalIgnoreCase) >= 0;
 
-        /// <summary>Whether a faction name is a generic wildlife / empty bucket where the unit's own type (e.g. "Beak Thing", "Bonedog")
-        /// is far more informative than the faction name (e.g. "Gutters", "Wolves").</summary>
-        public static bool IsGenericFoeFaction(string factionName)
+        static readonly HashSet<string> GenericFactions = new(StringComparer.OrdinalIgnoreCase)
         {
-            if (string.IsNullOrWhiteSpace(factionName)) return true;
-            switch (factionName.Trim().ToLowerInvariant())
-            {
-                case "none":
-                case "no faction":
-                case "neutral":
-                case "gutters":
-                case "wolves":
-                case "herbivore":
-                case "herbivores":
-                case "swamp creatures":
-                case "wildlife":
-                case "animals":
-                case "creatures":
-                case "fauna":
-                case "monsters":
-                case "predators":
-                case "spiders":
-                case "insects":
-                case "beasts":
-                    return true;
-                default:
-                    return false;
-            }
-        }
+            "none", "no faction", "neutral", "gutters", "wolves", "herbivore", "herbivores", "swamp creatures",
+            "wildlife", "animals", "creatures", "fauna", "monsters", "predators", "spiders", "insects", "beasts"
+        };
+
+        public static bool IsGenericFoeFaction(string name) =>
+            string.IsNullOrWhiteSpace(name) || GenericFactions.Contains(name.Trim());
 
         /// <summary>Readable map label for a hostile unit or clustered enemy group: e.g. "Dust Bandits x6",
         /// "Beak Thing x3", "Dust Boss (Dust Bandits)", or "Dust Bandit".</summary>
@@ -1440,7 +1421,7 @@ namespace TimeLightMap
 
     /// <summary>Groups nearby visible hostile markers of the same faction (or same creature type for wildlife) into clean
     /// screen-space clusters so swarms get one concise label like "Dust Bandits x6" instead of overlapping tags.
-    /// Zero per-frame allocation.</summary>
+    /// Faction classification is done once per marker, outside the pairwise grouping loop.</summary>
     internal sealed class FoeClusterer
     {
         public const int MaxPoints = 48, MaxClusters = 16;
@@ -1450,6 +1431,7 @@ namespace TimeLightMap
         readonly float[] _px = new float[MaxPoints], _py = new float[MaxPoints];
         readonly int[] _factionId = new int[MaxPoints];
         readonly string[] _factionName = new string[MaxPoints], _unitName = new string[MaxPoints];
+        readonly bool[] _generic = new bool[MaxPoints];
         readonly bool[] _fighting = new bool[MaxPoints], _used = new bool[MaxPoints];
 
         public int ClusterCount;
@@ -1473,24 +1455,16 @@ namespace TimeLightMap
             _py[i] = py;
             _factionId[i] = factionId;
             _factionName[i] = factionName;
-            _unitName[i] = unitName;
+            _unitName[i] = unitName?.Trim();
+            _generic[i] = factionId < 0 || CaptionText.IsGenericFoeFaction(factionName);
             _fighting[i] = fighting;
-            _used[i] = false;
-        }
-
-        static bool SameGroup(int fA, string fnA, string unA, int fB, string fnB, string unB)
-        {
-            bool genA = fA < 0 || CaptionText.IsGenericFoeFaction(fnA);
-            bool genB = fB < 0 || CaptionText.IsGenericFoeFaction(fnB);
-            if (!genA && !genB) return fA == fB;
-            if (genA != genB) return false;
-            return string.Equals(unA?.Trim(), unB?.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         public void Build(FoeLabelMode mode)
         {
             ClusterCount = 0;
             if (mode == FoeLabelMode.Off || PointCount == 0) return;
+            Array.Clear(_used, 0, PointCount);
             float r2 = ClusterPx * ClusterPx;
             for (int i = 0; i < PointCount && ClusterCount < MaxClusters; i++)
             {
@@ -1506,7 +1480,9 @@ namespace TimeLightMap
                 for (int j = i + 1; j < PointCount; j++)
                 {
                     if (_used[j]) continue;
-                    if (!SameGroup(fid, fname, uname, _factionId[j], _factionName[j], _unitName[j])) continue;
+                    if (_generic[i] != _generic[j]) continue;
+                    if (_generic[i] ? !string.Equals(uname, _unitName[j], StringComparison.OrdinalIgnoreCase)
+                                    : fid != _factionId[j]) continue;
                     float cx = sumX / n, cy = sumY / n;
                     float dx = _px[j] - cx, dy = _py[j] - cy;
                     if (dx * dx + dy * dy > r2) continue;

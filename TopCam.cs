@@ -55,7 +55,7 @@ namespace TimeLightMap
     /// </summary>
     internal static class TopCam
     {
-        public const string Version = "1.11.1";
+        public static readonly string Version = typeof(TopCam).Assembly.GetName().Version.ToString(3);
 
         // ---- settings (set by commands, read by the render hook; both on the main thread) ----
         // The values here are the state before the options run (MapPrefs.Commands, at the first drawn frame): off, top right.
@@ -100,6 +100,8 @@ namespace TimeLightMap
         static SamplerSlot _sTop, _sAdapted, _fsTop, _fsAdapted;
         static UniformHandle _uExposure, _uAuto, _uFlip, _fuExposure, _fuAuto, _fuFlip, _fuMarkRect, _fuPal, _fuShape, _fuLook;
         static int _palVersion = -1;
+        static readonly MarkTiles Tiles = new MarkTiles();
+        static UniformHandle _fuTiles;
 
         // The simple options (MapPrefs): the map kept in a corner of the window whatever the window's size, and the config file
         public static int Corner = MapPrefs.DefaultCorner;          // 0: the rect as 'topcam rect' set it; 1..4: a corner (MapPrefs.Corner)
@@ -185,6 +187,8 @@ namespace TimeLightMap
             if (Embedding.EmbeddedMode)
             {
                 _shownStamp = 0;
+                // The embedded pass reuses the minimap colour target, even for identical sizes.
+                _wasHidden = true;
                 if (Embedding.PendingFrame is { } req)
                 {
                     try { FrameEmbedded(__instance, req); }
@@ -358,18 +362,21 @@ namespace TimeLightMap
             float alpha = StepAlpha(now);
 
             int w = Math.Clamp((int)MathF.Round(rw * Scale), 16, 4096), h = Math.Clamp((int)MathF.Round(rh * Scale), 16, 4096);
-            bool marks = Marks.On && alpha > 0f;
-            if (Target.Mode == TargetMode.Follow || marks) ReadPack(host);
+            bool hidden = alpha <= 0f || (HideWithUi && UiHidden(host));
+            bool marks = Marks.On && !hidden && !_fullBroken;
+            bool following = Target.Mode == TargetMode.Follow;
+            bool glow = CombatGlowOn && !hidden && !_fullBroken;
+            if (following || marks || glow) ReadPack(host);
             else if (Pack.Count > 0) Pack.Clear();
 
             // read combat state before NextView so both combat zoom and the rim glow share the same frame's action state
-            if (CombatGlowOn || (Target.Mode == TargetMode.Follow && Target.CombatZoom))
+            if (glow || (following && Target.CombatZoom))
                 ReadCombatState(host, out _combatActive, out _combatSpread);
             else { _combatActive = false; _combatSpread = -1; }
 
             // the view of this frame: the eased one is stepped even while the map is faded out, so it comes back in the right place
             var view = NextView(host, gpu, dt, rw / (float)rh);
-            if (alpha <= 0f || (HideWithUi && UiHidden(host)))
+            if (hidden)
             {
                 _wasHidden = true;
                 _moving = false;
@@ -378,9 +385,9 @@ namespace TimeLightMap
             }
 
             // a still map is drawn 'fps' times a second; a moving one every frame, or at most 'movefps' times a second
-            _moving = (Target.Mode != TargetMode.None || _angleGlide) && _drawn.Valid && !view.Near(_drawn, 0.05, rw);
-            if (_colour == null || w != _width || h != _height || now >= _nextDraw || _wasHidden || !_drawn.Valid
-                || (_moving && (MoveFps <= 0f || now >= _nextMove)))
+            _moving = (following || Follow || _angleGlide) && _drawn.Valid && !view.Near(_drawn, 0.05, rw);
+            if (_colour == null || w != _width || h != _height || _wasHidden || !_drawn.Valid
+                || (_moving ? MoveFps <= 0f || now >= _nextMove : now >= _nextDraw))
             {
                 _nextDraw = now + 1.0 / Math.Clamp(Fps, 0.2f, 240f);
                 if (MoveFps > 0f) _nextMove = now + 1.0 / Math.Clamp(MoveFps, 0.2f, 240f);
@@ -401,11 +408,12 @@ namespace TimeLightMap
             {
                 CamPose cam = default;      // neither may cost the other marks: no camera = no cone, no clock = no arrows
                 double clock = double.NaN;
-                try { cam = ReadCamera(host, width, height); } catch { }
+                if (MapLayers.On(Marks.Layers, MapLayers.Cone))
+                    try { cam = ReadCamera(host, width, height); } catch { }
                 try { clock = GameSeconds(host); } catch { }
                 try
                 {
-                    Marks.Build(host, gpu.Terrain, _drawn, x, top, rw, rh, alpha, cam, clock, Round);
+                    Marks.Build(host, gpu.Terrain, _drawn, x, top, rw, rh, alpha, cam, clock, Round, now);
                     shapes = Marks.ShapeCount;
                 }
                 catch (Exception e)
@@ -455,17 +463,16 @@ namespace TimeLightMap
                 return;
             }
             double cx = (minX + maxX) * 0.5, cz = (minZ + maxZ) * 0.5;
+            int w = Math.Clamp(req.Width, 16, 2048), h = Math.Clamp(req.Height, 16, 2048);
+            double now = Clock.Elapsed.TotalSeconds;
+            if (Embedding.HasFrame && _embedLastReq == req && _embedW == w && _embedH == h && now < _embedNextDraw)
+                return;
             float ground = gpu.Terrain.HeightAt((float)cx, (float)cz);
             if (!float.IsFinite(ground))
             {
                 Embedding.InvalidateFrame();
                 return;
             }
-
-            int w = Math.Clamp(req.Width, 16, 2048), h = Math.Clamp(req.Height, 16, 2048);
-            double now = Clock.Elapsed.TotalSeconds;
-            if (_embedLastReq.HasValue && _embedLastReq.Value == req && _embedW == w && _embedH == h && now < _embedNextDraw)
-                return;
 
             var view = new MapView { Cx = cx, Cy = ground, Cz = cz, Span = span, SpanZ = spanZ, FlipX = false, FlipY = false, Valid = true };
             view.Angles(0, 90);
@@ -545,7 +552,7 @@ namespace TimeLightMap
             try
             {
                 var session = host?.Session;
-                var chars = session?.World?.Characters;
+                var chars = host?.LocalWorld?.Characters;
                 if (chars != null)
                 {
                     int n = Pack.Squad > 0 ? Pack.Squad : Pack.Count;
@@ -920,6 +927,7 @@ namespace TimeLightMap
             uniform vec4 uMarkRect;       // xy: the rect's size in pixels, z: the number of shapes, w: the map's alpha
             uniform vec4 uPal[32];
             uniform vec4 uShape[512];
+            uniform vec4 uTiles[272];    // MarkTiles: 16 count vectors, then 4 vectors per tile
             uniform vec4 uLook;           // x: 1 round, y: 1 a frame
             void main()
             {
@@ -939,8 +947,20 @@ namespace TimeLightMap
                 vec3 c = clamp(max(texture(uTop, uv).rgb, 0.0) * exposure, 0.0, 1.0);
 
                 int count = int(uMarkRect.z + 0.5);
-                for (int i = 0; i < count; i++)
+                ivec2 cell = clamp(ivec2(p * 8.0 / size), ivec2(0), ivec2(7));
+                int tile = cell.y * 8 + cell.x;
+                int localCount = uLook.w > 0.5 ? int(uTiles[tile / 4][tile % 4]) : 49;
+                bool tiled = localCount <= 48;
+                int total = tiled ? localCount : count;
+                for (int j = 0; j < total; j++)
                 {
+                    int i = j;
+                    if (tiled)
+                    {
+                        int word = j / 3;
+                        int indices = int(uTiles[16 + tile * 4 + word / 4][word % 4]);
+                        i = (indices >> (8 * (j % 3))) & 255;
+                    }
                     vec4 a = uShape[2 * i];
                     vec4 b = uShape[2 * i + 1];
                     int kind = int(b.x + 0.5);
@@ -1097,6 +1117,7 @@ namespace TimeLightMap
                     _fuMarkRect = made.Uniform("uMarkRect");
                     _fuPal = made.Uniform("uPal");
                     _fuShape = made.Uniform("uShape");
+                    _fuTiles = made.Uniform("uTiles");
                     _fuLook = made.Uniform("uLook");
                     made.Set(_fuPal, Marks.Palette, 4);      // kept: a program's uniform values stay set
                     _palVersion = Marks.PaletteVersion;
@@ -1151,7 +1172,13 @@ namespace TimeLightMap
                     program.Set(_fuAuto, adapted != null ? 1 : 0);
                     program.Set(_fuFlip, flip);
                     program.Set(_fuMarkRect, new Vector4(w, h, shapes, Math.Clamp(alpha, 0f, 1f)));
-                    program.Set(_fuLook, new Vector4(Round ? 1f : 0f, FrameOn ? 1f : 0f, _combatGlowLevel, 0f));
+                    bool tiled = shapes >= 24 && _fuTiles.IsValid;
+                    program.Set(_fuLook, new Vector4(Round ? 1f : 0f, FrameOn ? 1f : 0f, _combatGlowLevel, tiled ? 1f : 0f));
+                    if (tiled)
+                    {
+                        Tiles.Build(Marks.Shapes, shapes, w, h);
+                        program.Set(_fuTiles, Tiles.Data, 4);
+                    }
                     if (shapes > 0) program.Set(_fuShape, new ReadOnlySpan<float>(Marks.Shapes, 0, shapes * 8), 4);
                     if (_palVersion != Marks.PaletteVersion)      // a colour of the palette was changed ('cone fill')
                     {
@@ -1197,7 +1224,7 @@ namespace TimeLightMap
 
         public static readonly string Usage =
             "usage: topcam [on|off|toggle | " + MapPrefs.Words + " | big [on|off] | shape square|round | frame on|off | combatglow on|off"
-            + " | quality low|medium|high | marks on|off | layer [<" + MapLayers.WordList + "|all> on|off ...] | hostiles on|off | foelabels auto|on|off | traders on|off | places on|off | runarrows on|off | fov stealth|on|off | fovstyle cone|arrow|both | squadbars on|off | clock on|off | cats on|off | speed on|off | waypoints <x> <z> [...] [--name <text>] | waypoints clear"
+            + " | quality low|medium|high | marks on|off | context auto|cycle|off|next | layer [<" + MapLayers.WordList + "|all> on|off ...] | hostiles on|off | foelabels auto|on|off | traders on|off | places on|off | runarrows on|off | fov stealth|on|off | fovstyle cone|arrow|both | squadbars on|off | clock on|off | cats on|off | speed on|off | waypoints <x> <z> [...] [--name <text>] | waypoints clear"
             + " | cone [on|off] [reach <0.5..8>] [fill <0..1>] | pitch <35..90> [--over <s>] | yaw <deg> [--over <s>] | alpha <0..1> [--over <s>]"
             + " | textscale <0.5..3> | hidewithui on|off | keys on|off | bind <" + string.Join("|", MapPrefs.KeyActions) + "> <key>|off"
             + " | save [file] | reset | view <cx> <cz> <span> | view follow [span] | rect <x> <y> <w> <h> | ease <s> | fps <n> | movefps <n>"
@@ -1509,7 +1536,7 @@ namespace TimeLightMap
                     }
                     break;
             }
-            _nextDraw = 0;
+            _nextDraw = _nextMove = 0;
             return (true, null);
         }
 
@@ -1548,6 +1575,7 @@ namespace TimeLightMap
             v["marks"] = MapPrefs.OnOffWord(Marks.On);
             v["names"] = L(MapLayers.Names);
             v["hostiles"] = L(MapLayers.Foes);
+            v["context"] = Marks.Context.Mode.ToString().ToLowerInvariant();
             v["foelabels"] = MapPrefs.FoeLabelsWord(Marks.FoeLabels);
             v["traders"] = L(MapLayers.Traders);
             v["places"] = L(MapLayers.Towns);
@@ -1604,7 +1632,7 @@ namespace TimeLightMap
             if (YawAngle.Target != 0) sb.Append(", yaw ").Append(MapMath.Num(YawAngle.Target));
             if (_alphaGoal < 1f) sb.Append(", alpha ").Append(MapMath.Num(_alphaGoal, "0.##"));
             string quality = MapPrefs.QualityName(Scale, Fps, MoveFps, Layers);
-            if (quality != "high") sb.Append(", quality ").Append(quality);
+            sb.Append(", quality ").Append(quality);
             if (!HideWithUi) sb.Append(", stays when the interface is hidden");
             sb.Append(", marks ").Append(Marks.On ? "on" : "off");
             if (Marks.Error != null) sb.Append(" (switched off after an error: ").Append(Marks.Error).Append(')');

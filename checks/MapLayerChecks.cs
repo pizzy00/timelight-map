@@ -14,9 +14,55 @@ static class MapLayerChecks
 
     static void Check(bool ok, string what) => _check(ok, what);
 
+    static void ContextChecks()
+    {
+        var feed = new MapContext();
+        feed.Begin(10, 20);
+        feed.Offer(Topic.Squad, 10, 0, 20);
+        feed.Offer(Topic.Squad, 110, 0, 20);
+        feed.Offer(Topic.Trader, double.NaN, 0, 20);
+        feed.Update(0);
+        Check(feed.Current == Topic.Squad && feed.Focus.X == 110 && feed.Caption.Contains("10 m"), "furthest squad member and invalid trader");
+        feed.Offer(Topic.Trader, 10, 0, 320);
+        feed.Update(6.9);
+        Check(feed.Current == Topic.Squad, "routine reports hold for seven seconds");
+        feed.Update(7);
+        Check(feed.Current == Topic.Trader && feed.Caption.Contains("S  30 m"), "automatic rotation and world bearing");
+        feed.Offer(Topic.Fight, 10, 0, -480);
+        feed.Offer(Topic.Fight, 10, 0, -80);
+        feed.Update(7.1);
+        Check(feed.Current == Topic.Fight && feed.Focus.Count == 2 && feed.Caption.Contains("N  10 m"), "combat interrupts with nearest fight");
+        feed.Offer(Topic.Down, 50, 0, 60);
+        feed.Next();
+        feed.Update(7.2);
+        Check(feed.Current == Topic.Down && feed.Caption.Contains("SE"), "next restricted to urgent topics");
+        feed.Update(14.2);
+        Check(feed.Current == Topic.Fight, "auto stays on urgent topics");
+        feed.Set(ContextMode.Cycle);
+        feed.Update(15);
+        feed.Update(20);
+        feed.Update(25);
+        Check(feed.Current == Topic.Trader, "cycle includes routine updates during combat");
+        feed.Begin(0, 0);
+        feed.Offer(Topic.Place, -10000, 0, 0, "Town #1");
+        feed.Update(25.1);
+        Check(feed.Caption.Contains("Town ##1") && feed.Caption.EndsWith("W  1.0 km"), "stale topic removed and place name escaped");
+        feed.Begin(0, 0);
+        feed.Update(25.2);
+        Check(feed.Caption == null, "empty map clears updates immediately");
+        feed.Set(ContextMode.Off);
+        feed.Begin(0, 0);
+        feed.Offer(Topic.Down, 1, 0, 2);
+        feed.Update(26);
+        Check(feed.Caption == null, "off hides alerts");
+        Check(MapContext.Parse("CYCLE", out var m) && m == ContextMode.Cycle && !MapContext.Parse("next", out _), "next is not a persisted mode");
+    }
+
     public static void Run(Action<bool, string> check)
     {
         _check = check;
+        ContextChecks();
+        TileLists();
         Cone();
         ConeAgainstTheCamera();
         Walking();
@@ -34,6 +80,38 @@ static class MapLayerChecks
             EyeX = tx + Math.Cos(p) * Math.Sin(y) * distance, EyeY = ty + Math.Sin(p) * distance, EyeZ = tz + Math.Cos(p) * Math.Cos(y) * distance,
             Yaw = y, Pitch = p, Fov = fovDeg * Math.PI / 180, Aspect = aspect, Valid = true,
         };
+    }
+
+    static void TileLists()
+    {
+        var tiles = new MarkTiles();
+        var shapes = new float[256 * 8];
+        void Put(int i, int kind, float x, float y, float z, float w, float size, float param)
+        {
+            int o = i * 8;
+            (shapes[o], shapes[o + 1], shapes[o + 2], shapes[o + 3]) = (x, y, z, w);
+            (shapes[o + 4], shapes[o + 5], shapes[o + 7]) = (kind, size, param);
+        }
+        int Index(int tile, int j) =>
+            ((int)tiles.Data[64 + 16 * tile + j / 3] >> (8 * (j % 3))) & 255;
+        for (int i = 0; i < 256; i++) Put(i, 0, -100, -100, 2, 0, 0, 0);
+        Put(0, 2, 99, 99, 5, 2, 0, 0);
+        Put(42, 5, 785, 210, 12, 10, 3, 0);
+        Put(100, 6, 110, 30, 1, 0, 20, 10);
+        Put(220, 8, 500, 650, 780, 720, 50, 750);
+        Put(254, 9, 220, 220, 1, 0, 150, 0.75f);
+        Put(255, 3, 240, 255, 4, 0, 0, 0);
+        tiles.Build(shapes, 256, 800, 800);
+        Check(tiles.Data[0] == 4 && Index(0, 0) == 0 && Index(0, 1) == 42 && Index(0, 2) == 100 && Index(0, 3) == 254,
+            "tile lists preserve order across packed words and include shape borders");
+        Check(tiles.Data[18] == 3 && Index(18, 2) == 255 && Index(56, 0) == 220 && tiles.Data[40] == 0,
+            "tile lists preserve high indices and all triangle corners, and skip distant shapes");
+        for (int i = 0; i < 256; i++) Put(i, 0, 12, 12, 3, 0, 0, 0);
+        tiles.Build(shapes, 256, 800, 800);
+        Check(tiles.Data[0] == 256 && Index(0, 47) == 47 && tiles.Data[1] == 0,
+            "overlapping marks trigger the full-list fallback without overflowing the next tile");
+        tiles.Build(shapes, 1, 800, 800);
+        Check(tiles.Data[0] == 1 && Index(0, 0) == 0 && tiles.Data[56] == 0, "tile reuse clears stale marks");
     }
 
     static void Cone()
@@ -430,6 +508,10 @@ static class MapLayerChecks
         fc.Build(FoeLabelMode.On);
         Check(fc.ClusterCount == 1 && fc.Label[0] == "Dust Bandits x2" && !fc.Fighting[0],
             "foe clusters (on): labels passive hostiles too");
+        fc.Build(FoeLabelMode.On);
+        Check(fc.ClusterCount == 1 && fc.Count[0] == 2, "rebuilding the same crowd retains every point");
+        Check(CaptionText.IsGenericFoeFaction("  wOlVeS ") && !CaptionText.IsGenericFoeFaction("Wolf Pack"),
+            "wildlife buckets ignore case and padding, but keep named factions separate");
         fc.Clear();
         fc.Add(100, 100, 12, "Dust Bandits", "Dust Bandit", true);
         fc.Build(FoeLabelMode.Off);

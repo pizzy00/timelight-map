@@ -2,6 +2,31 @@
 
 All notable changes to TimeLight Map. The player's manual is [README.txt](README.txt).
 
+## 1.12.0
+
+- Map updates highlight one event at a time. Auto gives priority to downed squad members, fights and stealth alerts. Cycle includes everyday reports even during a fight. Use Settings > Mods > TimeLight Map or "topcam context auto|cycle|next|off".
+- A ring or an edge pointer connects the report to its location. Bearings use world north and distances use the squad center. Your camera and selection stay put.
+- Added official stable MeitouClient 0.30.x support alongside 0.28.x and 0.29.x.
+
+- The overlay groups markers into screen tiles so each pixel can skip distant markers. Crowded tiles use the full list to preserve drawing order.
+- Squad and place labels use the current HUD font and scale before layout. Hidden or rejected labels no longer leave a dark background.
+- Camera follow respects the moving redraw limit. Returning from an embedded map refreshes the minimap immediately.
+- The big map docks the squad bars above the picture and centers the scale to keep them clear of the lower HUD. Unchanged squad bars reuse their controls.
+- The sample configuration and settings fallback use Medium. The console reports the actual assembly version.
+
+## 1.11.3 (2026-12-14)
+
+Verified binary compatibility with official stable MeitouClient 0.29.0 (`>=0.28.0 <0.30.0`, preserving 0.28.x and 0.29.x compatibility with `Meitou.Tests.dll` unchanged).
+
+## 1.11.2 (2026-12-14)
+
+Built against official stable MeitouClient 0.28.2; accepts 0.28.x (`>=0.28.0 <0.29.0`).
+
+### Compatibility
+
+- **MeitouClient 0.28.2 `ClientSession` / `LocalWorld` update (`Marks.cs`, `TopCam.cs`).** Switched character, squad, and world reads from `ClientSession.World` to `GameHost.LocalWorld` to match MeitouClient 0.28.2's refactored session API.
+- **Native Meitou HUD label fix (`Marks.cs`).** Switched `Marks.AddLabels` from `PlayerInterface.UiPainter` (null when Native Meitou HUD / `HudComposer` is active in 0.28.2) to `PlayerInterface.CanMeasureUiText`, `PlayerInterface.UiMode`, and `PlayerInterface.WrapUiCaption(...)` so squad names, `"N"`, scale text, and place labels render crisply inside their dark pills again while keeping classic HUD compatibility.
+
 ## 1.11.1 (2026-12-10)
 
 Built against MeitouClient 0.27.0; accepts 0.24.x through 0.27.x (`>=0.24.0 <0.28.0`).
